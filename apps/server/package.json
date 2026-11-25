@@ -1,0 +1,24 @@
+{
+  "name": "@maitian/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@maitian/core": "workspace:*",
+    "@maitian/datax": "workspace:*",
+    "@maitian/db": "workspace:*",
+    "@maitian/shared": "workspace:*",
+    "dotenv": "^17.0.0",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7",
+    "@maitian/agent": "workspace:*"
+  }
+}

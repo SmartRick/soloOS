@@ -1,10 +1,37 @@
 {
   "name": "mdldm-maitian",
   "version": "0.4.0",
-  "description": "麦田：自媒体多平台发布中控与数据监控（B站/抖音/小红书/视频号/YouTube/X）",
+  "private": true,
+  "description": "麦田：多平台自媒体发布与创作情报工作台",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=22.5" },
-  "bin": { "maitian": "src/hub.mjs" },
-  "repository": { "type": "git", "url": "https://github.com/CzzzzzzJ/mdldm-maitian.git" }
+  "packageManager": "pnpm@10.14.0",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "maitian": "src/hub.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CzzzzzzJ/mdldm-maitian.git"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,magenta \"pnpm dev:server\" \"pnpm dev:web\"",
+    "dev:server": "pnpm --filter @maitian/server dev",
+    "dev:web": "pnpm --filter @maitian/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "db:migrate": "pnpm --filter @maitian/db migrate",
+    "legacy": "node src/hub.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "concurrently": "^10.0.7",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.2",
+    "vitest": "^5.1.2"
+  }
 }

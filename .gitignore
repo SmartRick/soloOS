@@ -5,10 +5,20 @@ node_modules/
 chrome-profile/
 logs/
 scratch/
-state/
+/state/
 scripts-*.sh
 MAINTENANCE.md
 demo/
 src/*.local.mjs
 
 .superpowers/
+
+# 新工程化体系
+.env
+.env.local
+dist/
+apps/*/dist/
+packages/*/dist/
+*.tsbuildinfo
+.vite/
+coverage/
