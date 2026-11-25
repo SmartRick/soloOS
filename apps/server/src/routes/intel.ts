@@ -20,6 +20,10 @@ export function registerIntelRoutes(app: FastifyInstance, ctx: AppContext): void
     if (!ctx.core.personas.get(parsed.data.id)) notFound(`persona not found: ${parsed.data.id}`);
     const body = discoverBody.safeParse(request.body ?? {});
     if (!body.success) throw new HttpError(400, "invalid discover request", body.error.issues);
+    if (ctx.config.demo) {
+      const items = ctx.core.recommendations.list(parsed.data.id);
+      return { collected: items.length, recommendations: items.length, day: items[0]?.day ?? "", sources: ["本地演示数据"] };
+    }
     return ctx.core.discovery.collect(parsed.data.id, (body.data.platforms ?? ["douyin", "xiaohongshu"]) as Platform[]);
   });
 

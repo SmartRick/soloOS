@@ -285,3 +285,7 @@ pnpm test
 4. 增加画像周报/归因；
 5. 接入改写包与 `maitian-publish`；
 6. 用 Fastify `inject` 和 mock DataX 做路由级测试。
+
+## 16. 原前端集成约束
+
+原运营页面的模板、CSS、图表和业务交互直接复用，只移除独立旧网页入口及指定冗余工具栏。新的 React 工作台负责统一导航、画像菜单与时间显示，原页面通过 API 桥接原业务处理器。集成方式、演示数据、对话持久化和验证说明见 [frontend-integration.md](frontend-integration.md)。后续迭代不能把「删除完整视图按钮 / legacy 地址」理解为重新设计原有页面。

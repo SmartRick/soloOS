@@ -1,68 +1,78 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Persona } from "@maitian/shared";
-import { api } from "../api";
-
-interface PersonaContextValue {
-  personas: Persona[];
-  current: Persona | null;
-  loading: boolean;
-  error: string | null;
-  select: (id: string) => void;
-  reload: () => Promise<void>;
-}
-
-const Ctx = createContext<PersonaContextValue | null>(null);
+import { api, PERSONAS_INVALIDATED } from "../api";
+import { selectAvailablePersona } from "./persona-selection";
+import { PersonaContext, type PersonaContextValue } from "./persona-context";
 const STORAGE_KEY = "maitian.currentPersona";
 
 export function PersonaProvider({ children }: { children: ReactNode }) {
   const [personas, setPersonas] = useState<Persona[]>([]);
-  const [currentId, setCurrentId] = useState<string | null>(() => localStorage.getItem(STORAGE_KEY));
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const currentRef = useRef<string | null>(null);
+  const storageRef = useRef(STORAGE_KEY);
+  const pending = useRef<Promise<void> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
+    if (pending.current) return pending.current;
     setLoading(true);
-    try {
-      const result = await api.personas();
+    pending.current = (async () => { try {
+      const [result, health] = await Promise.all([api.personas(), api.health()]);
+      const key = `${STORAGE_KEY}.${health.demo ? "demo" : "live"}`;
+      const stored = localStorage.getItem(key) ?? localStorage.getItem(STORAGE_KEY);
       setPersonas(result.items);
       setError(null);
-      const next =
-        result.items.find((persona) => persona.id === currentId) ??
-        result.items.find((persona) => persona.id === localStorage.getItem(STORAGE_KEY)) ??
-        result.items[0] ??
-        null;
+      const next = selectAvailablePersona(result.items, currentRef.current, stored);
       if (next) {
         setCurrentId(next.id);
-        localStorage.setItem(STORAGE_KEY, next.id);
+        currentRef.current = next.id;
+        localStorage.setItem(key, next.id);
       } else {
         setCurrentId(null);
+        currentRef.current = null;
+        localStorage.removeItem(key);
       }
+      storageRef.current = key;
+      localStorage.removeItem(STORAGE_KEY);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
-    }
-  }, [currentId]);
+      pending.current = null;
+    } })();
+    return pending.current;
+  }, []);
 
   useEffect(() => {
     void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const recover = (event: Event) => {
+      const id = (event as CustomEvent<{ personaId?: string }>).detail?.personaId;
+      if (id && id !== currentRef.current) return;
+      setPersonas([]); void reload();
+    };
+    const focus = () => { void reload(); };
+    window.addEventListener(PERSONAS_INVALIDATED, recover);
+    window.addEventListener("focus", focus);
+    return () => { window.removeEventListener(PERSONAS_INVALIDATED, recover); window.removeEventListener("focus", focus); };
+  }, [reload]);
 
   const select = useCallback((id: string) => {
+    if (!personas.some((item) => item.id === id)) { void reload(); return; }
+    currentRef.current = id;
     setCurrentId(id);
-    localStorage.setItem(STORAGE_KEY, id);
-  }, []);
+    localStorage.setItem(storageRef.current, id);
+  }, [personas, reload]);
 
   const current = useMemo(() => personas.find((persona) => persona.id === currentId) ?? null, [personas, currentId]);
 
   return (
-    <Ctx.Provider value={{ personas, current, loading, error, select, reload }}>{children}</Ctx.Provider>
+    <PersonaContext.Provider value={{ personas, current, loading, error, select, reload }}>{children}</PersonaContext.Provider>
   );
 }
 
 export function usePersona(): PersonaContextValue {
-  const value = useContext(Ctx);
+  const value = useContext(PersonaContext);
   if (!value) throw new Error("usePersona must be used inside PersonaProvider");
   return value;
 }

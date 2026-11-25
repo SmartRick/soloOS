@@ -26,6 +26,11 @@ export function registerMediaRoutes(app: FastifyInstance, ctx: AppContext): void
     const { platform, postId } = parsed.data;
     const post = ctx.core.posts.get(platform, postId);
     if (!post) notFound(`post not found: ${platform}/${postId}`);
+    if (ctx.config.demo) {
+      const asset = ctx.core.archive.media({ platform, postId, limit: 1 })[0];
+      if (!asset) notFound("演示内容没有附件");
+      return asset;
+    }
     const kind = parsed.data.kind ?? (post.type === "image" ? "image" : "video");
     const capability = mediaCapability(platform, kind);
 

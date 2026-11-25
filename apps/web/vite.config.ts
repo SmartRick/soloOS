@@ -1,15 +1,34 @@
-import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => {
+  const envDir = fileURLToPath(new URL("../../", import.meta.url));
+  const env = loadEnv(mode, envDir, "VITE_");
+  const apiTarget = env.VITE_API_BASE || "http://127.0.0.1:8790";
+  return {
+  envDir,
+  plugins: [react(), {
+    name: "removed-standalone-view",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (/^\/legacy(?:[/?#]|$)/.test(request.url ?? "")) {
+          response.statusCode = 404;
+          response.end("Not found");
+          return;
+        }
+        next();
+      });
+    },
+  }],
   server: {
     port: 5173,
     proxy: {
       "/api": {
-        target: process.env.VITE_API_BASE ?? "http://127.0.0.1:8790",
-        changeOrigin: true,
+        target: apiTarget,
+        changeOrigin: false,
       },
     },
   },
+  };
 });

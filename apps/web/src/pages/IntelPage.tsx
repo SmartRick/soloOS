@@ -3,19 +3,19 @@ import type { RecommendationWithPost } from "../api";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
 import { Cover } from "../components/Cover";
+import { PlatformLogo } from "../components/PlatformLogo";
 import {
   Badge,
   Button,
   Card,
   Empty,
   PageHead,
-  PLATFORM_COLORS,
   PLATFORM_LABELS,
   formatDate,
   formatNumber,
 } from "../components/ui";
 
-export function IntelPage() {
+export function IntelPage({ demo = false }: { demo?: boolean }) {
   const { current } = usePersona();
   const [items, setItems] = useState<RecommendationWithPost[]>([]);
   const [loading, setLoading] = useState(false);
@@ -118,7 +118,7 @@ export function IntelPage() {
       {error ? <div className="error-box">{error}</div> : null}
       {message ? <div className="info-box">{message}</div> : null}
       <div className="info-box" style={{ background: "rgba(0,0,0,.04)", color: "var(--t2)" }}>
-        采集会调用 DataXAPI：抖音低粉爆款榜约 $0.002，小红书热门约 $0.04；所有响应和媒体都会存档。
+        {demo ? "演示模式使用本地样例，采集、存档和 Agent 对话均不产生费用。" : "采集会调用 DataXAPI：抖音低粉爆款榜约 $0.002，小红书热门约 $0.04；所有响应和媒体都会存档。"}
       </div>
 
       {items.length === 0 ? (
@@ -138,10 +138,7 @@ export function IntelPage() {
                   <Cover src={post.coverUrl} />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="row wrap" style={{ marginBottom: 4 }}>
-                      <span
-                        className="dot"
-                        style={{ background: PLATFORM_COLORS[post.platform] ?? "var(--t3)" }}
-                      />
+                      <PlatformLogo platform={post.platform} />
                       <Badge>{PLATFORM_LABELS[post.platform] ?? post.platform}</Badge>
                       <Badge tone="info">匹配 {Math.round(item.score)}</Badge>
                       <span className="faint" style={{ marginLeft: "auto", fontSize: 11.5 }}>

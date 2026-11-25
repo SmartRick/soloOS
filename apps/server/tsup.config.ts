@@ -7,7 +7,7 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   sourcemap: true,
-  external: ["fastify", "@fastify/cors", "zod", "dotenv"],
+  external: ["fastify", "@fastify/cors", "@fastify/static", "zod", "dotenv"],
   noExternal: [/^@maitian\//],
   removeNodeProtocol: false,
 });

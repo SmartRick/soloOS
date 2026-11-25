@@ -1,6 +1,7 @@
 export * from "./helpers.js";
 export * from "./personas.js";
 export * from "./accounts.js";
+export * from "./conversations.js";
 export * from "./benchmarks.js";
 export * from "./posts.js";
 export * from "./archive.js";

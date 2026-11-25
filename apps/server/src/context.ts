@@ -3,6 +3,7 @@ import { DataXClient, MediaArchive } from "@maitian/datax";
 import { createCoreServices, type CoreServices } from "@maitian/core";
 import { AgentService } from "@maitian/agent";
 import type { AppConfig } from "./config.js";
+import { seedDemo } from "./demo.js";
 
 export interface AppContext {
   config: AppConfig;
@@ -15,6 +16,7 @@ export interface AppContext {
 
 export function createContext(config: AppConfig): AppContext {
   const db = openDatabase(config.dbPath);
+  if (config.demo) seedDemo(db, config.dataDir);
   const archiveRepo = new DataXArchiveRepository(db);
   const datax = new DataXClient({
     apiKey: config.datax.apiKey,

@@ -90,8 +90,11 @@ async function chromeUp() { try { const r = await fetch(`http://127.0.0.1:${conf
 
 function widgetScript(req, file) {
   let base = `${req.headers['x-forwarded-proto'] || (req.headers['cf-visitor'] ? 'https' : 'http')}://${req.headers.host}`;
-  try { base = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tunnel.json'), 'utf8')).base || base; } catch {}
-  return fs.readFileSync(path.join(ROOT, 'scripts', 'widget', file), 'utf8').replace('__MAITIAN_URL__', base).replace('__WIDGET_TOKEN__', W.widgetToken);
+  if (process.env.MAITIAN_DEMO !== '1') {
+    try { base = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tunnel.json'), 'utf8')).base || base; } catch {}
+  }
+  return fs.readFileSync(path.join(ROOT, 'scripts', 'widget', file), 'utf8').replace('__MAITIAN_URL__', base).replace('__WIDGET_TOKEN__', W.widgetToken)
+    .replaceAll('/api/widget', process.env.MAITIAN_WIDGET_PATH || '/api/widget');
 }
 const latestPublished = () => episodes().filter(e => e.schedule && Date.parse(e.schedule) <= Date.now()).sort((a, b) => Date.parse(b.schedule) - Date.parse(a.schedule))[0];
 // 手机小组件：只读汇总（粉丝、涨幅、最新一期播放、站点近 7 天），用单独的 config.web.widgetToken，只能读这一个接口
@@ -167,6 +170,11 @@ const rollbackConfig = (backup) => { for (const k of Object.keys(config)) delete
 
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/api/session' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (!W.key || !tokenEq(String(body.key || ''), W.key)) return send(res, 401, { error: '口令不正确' });
+    return send(res, 200, { ok: true }, undefined, { 'set-cookie': `mt_key=${W.key}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax` });
+  }
   // 访问控制：前面挂了 Cloudflare Access（邮箱验证码）就认它的登录凭证；否则用口令（第一次带 ?key= 进来，之后用 cookie）
   if (/^\/static\/icon-\d+\.png$/.test(u.pathname)) return send(res, 200, fs.readFileSync(path.join(DIR, 'web', path.basename(u.pathname))), 'image/png', { 'cache-control': 'max-age=86400' });   // 主屏幕图标不用登录
   if (u.pathname === '/api/widget/img') {   // 小组件图片：头像（config.web.avatar）或最新一期封面缩略图，同一个只读口令
@@ -190,6 +198,7 @@ async function handle(req, res) {
     if (LOGIN) return u.pathname.startsWith('/api/') ? send(res, 401, { error: '需要登录' }) : send(res, 302, '', 'text/plain', { location: '/login' });
     return send(res, 401, '<meta charset="utf-8"><body style="font:16px system-ui;padding:40px">需要访问口令。请用带 <code>?key=…</code> 的地址打开一次。</body>', 'text/html; charset=utf-8');
   }
+  if (process.env.MAITIAN_DEMO === '1' && req.method === 'POST' && (['/api/action', '/api/account-traffic'].includes(u.pathname) || u.pathname.endsWith('/test'))) return send(res, 400, { error: '演示模式只展示样例，不连接平台或发送通知。' });
   if (u.pathname === '/api/bilibili-accounts') {
     const { bilibiliAccountView, saveBilibiliAccounts, InvalidBilibiliAccounts } = await import('./config-admin.mjs');
     if (req.method === 'GET') return send(res, 200, { bilibiliAccounts: bilibiliAccountView() });
@@ -200,6 +209,10 @@ async function handle(req, res) {
     catch (e) {
       return e instanceof InvalidBilibiliAccounts ? send(res, 400, { error: e.message }) : send(res, 500, { error: '保存 B 站账号失败' });
     }
+  }
+  if (u.pathname === '/api/widget-info') {
+    const code = W.widgetToken ? widgetScript(req, 'maitian-loader.js') : '';
+    return send(res, 200, { enabled: !!W.widgetToken, code, html: code ? widgetPage(code) : '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><p>尚未配置小组件访问口令。</p></body></html>' });
   }
   if (u.pathname.startsWith('/static/')) { const f = path.join(DIR, 'web', path.basename(u.pathname)); if (!/\.(css|js|png)$/.test(f) || !fs.existsSync(f)) return send(res, 404, ''); return send(res, 200, fs.readFileSync(f), f.endsWith('.css') ? 'text/css; charset=utf-8' : f.endsWith('.png') ? 'image/png' : 'text/javascript; charset=utf-8'); }
   if (u.pathname === '/p') return send(res, 200, fs.readFileSync(path.join(DIR, 'web', 'pages.html')), 'text/html; charset=utf-8');
@@ -224,7 +237,7 @@ async function handle(req, res) {
       metrics: db.prepare('SELECT day, episode_id, platform, views, likes, comments, favorites, shares FROM metrics ORDER BY day').all(),
       followers: db.prepare("SELECT day, platform, total, gain, loss, source FROM followers WHERE day >= date('now','localtime','-40 day') ORDER BY day").all(),
       samples: db.prepare('SELECT ts, episode_id, platform, views FROM samples ORDER BY ts').all(),
-      feed: feed(), health: { nas: fs.existsSync(config.rootPath), chrome: await chromeUp(), metricsDay: getMeta('metricsDay') || '', doctorDay: getMeta('doctorDay') || '', platforms: platformList() }, now: new Date().toISOString() });
+      feed: feed(), health: { webOnly: !!process.env.MAITIAN_API_ONLY, nas: fs.existsSync(config.rootPath), chrome: await chromeUp(), metricsDay: getMeta('metricsDay') || '', doctorDay: getMeta('doctorDay') || '', platforms: platformList() }, now: new Date().toISOString() });
   }
   if (u.pathname === '/site-logo') { const f = SITE && config.site.logo && path.resolve(ROOT, config.site.logo); return f && fs.existsSync(f) ? send(res, 200, fs.readFileSync(f), /\.svg$/.test(f) ? 'image/svg+xml' : /\.jpe?g$/.test(f) ? 'image/jpeg' : 'image/png', { 'cache-control': 'max-age=3600' }) : send(res, 404, ''); }
   if (u.pathname === '/api/episode') { const ep = getEpisode(u.searchParams.get('id')); return ep ? send(res, 200, episodeView(ep, true)) : send(res, 404, { error: '没有这一期' }); }
@@ -344,10 +357,17 @@ async function handle(req, res) {
   }
   send(res, 404, { error: 'not found' });
 }
-export function startWeb() {
-  const srv = http.createServer((req, res) => { handle(req, res).catch((e) => { try { send(res, 500, { error: e.message }); } catch {} }); });
+export function startWeb(options = {}) {
+  const srv = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://x').pathname;
+    if (options.apiOnly && !pathname.startsWith('/api/') && !['/cover', '/shot', '/site-logo'].includes(pathname)) return send(res, 404, { error: 'not found' });
+    handle(req, res).catch((e) => { try { send(res, 500, { error: e.message }); } catch {} });
+  });
   initLogin(ROOT);
-  srv.listen(W.port, '0.0.0.0', () => console.log(`麦田网页：http://localhost:${W.port}/?key=${W.key}`));
+  srv.listen(options.port ?? W.port, options.host ?? '0.0.0.0', () => {
+    if (options.onListening) options.onListening(srv.address());
+    else console.log(`麦田网页：http://localhost:${W.port}/?key=${W.key}`);
+  });
   srv.on('error', (e) => console.error('麦田网页没起来：' + e.message));
   return srv;
 }

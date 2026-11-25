@@ -2,28 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Health } from "../api";
 import { usePersona } from "../state/persona";
 import { Button } from "./ui";
+import { ListIcon, XIcon, CaretUpIcon, PencilSimpleIcon } from "@phosphor-icons/react";
+import { Link } from "react-router";
+import { NAV_GROUPS, NAV_ITEMS, type Page } from "../navigation";
+import { Clock } from "./Clock";
 
-export type Page = "overview" | "intel" | "personas" | "benchmarks" | "library" | "archive" | "agent";
-
-const NAV: Array<{ id: Page; icon: string; label: string }> = [
-  { id: "overview", icon: "◉", label: "总览" },
-  { id: "intel", icon: "✧", label: "每日情报" },
-  { id: "personas", icon: "◍", label: "画像与账号" },
-  { id: "benchmarks", icon: "◎", label: "对标账号" },
-  { id: "library", icon: "◇", label: "灵感 / 选题" },
-  { id: "archive", icon: "▤", label: "数据存档" },
-  { id: "agent", icon: "✦", label: "Agent 情报台" },
-];
-
-const PAGE_TITLES: Record<Page, string> = {
-  overview: "总览",
-  intel: "每日情报",
-  personas: "画像与账号",
-  benchmarks: "对标账号",
-  library: "灵感 / 选题",
-  archive: "数据存档",
-  agent: "Agent 情报台",
-};
+export type { Page } from "../navigation";
 
 function PersonaSwitcher({ onNew }: { onNew: () => void }) {
   const { personas, current, select } = usePersona();
@@ -41,7 +25,7 @@ function PersonaSwitcher({ onNew }: { onNew: () => void }) {
 
   return (
     <div className="persona-switcher" ref={ref}>
-      <button className="persona-trigger" onClick={() => setOpen((value) => !value)}>
+      <button className="persona-trigger" aria-expanded={open} aria-label="切换创作画像" onClick={() => setOpen((value) => !value)}>
         <span className="avatar">{current?.name.slice(0, 1) ?? "?"}</span>
         <span style={{ minWidth: 0, textAlign: "left" }}>
           <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -51,7 +35,7 @@ function PersonaSwitcher({ onNew }: { onNew: () => void }) {
             {current?.vertical || (current ? "未设置赛道" : "先创建一个画像")}
           </div>
         </span>
-        <span style={{ marginLeft: "auto", color: "var(--t3)" }}>⌄</span>
+        <CaretUpIcon size={14} className="persona-caret" aria-hidden="true" />
       </button>
       {open ? (
         <div className="persona-menu">
@@ -95,72 +79,61 @@ function PersonaSwitcher({ onNew }: { onNew: () => void }) {
 
 export function AppShell({
   page,
-  onNavigate,
+  fullHeight = false,
+  operations = false,
   health,
   onNewPersona,
   onOpenPersona,
   children,
 }: {
   page: Page;
-  onNavigate: (page: Page) => void;
+  fullHeight?: boolean;
+  operations?: boolean;
   health: Health | null;
   onNewPersona: () => void;
   onOpenPersona: () => void;
   children: ReactNode;
 }) {
   const { current } = usePersona();
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={`app ${fullHeight ? "app-full-height" : ""} ${operations ? "app-operations" : ""}`}>
+      <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); document.getElementById("main-content")?.focus(); }}>跳到内容</a>
+      {menuOpen ? <button className="nav-scrim" aria-label="关闭菜单" onClick={() => setMenuOpen(false)} /> : null}
+      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark" />
+          <img className="brand-mark" src="/brand/maitian.png" alt="麦田 Logo" width="36" height="36" />
           <div>
             <div className="brand-name">麦田</div>
-            <div className="brand-sub">CREATOR INTEL</div>
+            <div className="brand-sub">内容 · 发布 · 情报</div>
           </div>
         </div>
-        <nav className="nav">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
+        <nav className="nav" aria-label="工作台导航">
+          {NAV_GROUPS.map((group) => <div className="nav-group" key={group.label}>
+            <div className="nav-group-label">{group.label}</div>
+            {group.items.map((item) => <Link key={item.id} to={`/${item.id}`}
               className={`nav-item ${page === item.id ? "on" : ""}`}
-              onClick={() => onNavigate(item.id)}
-            >
-              <span className="nav-icon">{item.icon}</span>
+              aria-current={page === item.id ? "page" : undefined}
+              onClick={() => setMenuOpen(false)}>
+              <item.icon size={19} weight={page === item.id ? "duotone" : "regular"} className="nav-icon" aria-hidden="true" />
               <span>{item.label}</span>
-            </button>
-          ))}
+            </Link>)}
+          </div>)}
         </nav>
-        <div className="sidebar-footer">
-          当前画像：{current?.name ?? "未选择"}
-          <br />
-          DataXAPI {health?.dataxConfigured ? "已连接" : "未配置"}
-          <br />
-          Agent {health?.agentConfigured ? "已就绪" : "未配置"}
+        <div className="sidebar-persona">
+          <PersonaSwitcher onNew={onNewPersona} />
+          <Button size="sm" variant="ghost" onClick={onOpenPersona} aria-label="编辑画像" title="编辑画像"><PencilSimpleIcon size={17} /></Button>
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         <header className="topbar">
+          <button className="mobile-menu btn btn-ghost" aria-label={menuOpen ? "关闭菜单" : "打开菜单"} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? <XIcon size={22} /> : <ListIcon size={22} />}</button>
           <div>
-            <div className="topbar-title">{PAGE_TITLES[page]}</div>
-            <div className="topbar-sub">
-              {current ? `${current.name} · ${current.vertical || "未设置赛道"}` : "先创建一个创作画像"}
-            </div>
+            <h1 className="topbar-title">{NAV_ITEMS.find((item) => item.id === page)?.label}{health?.demo ? <span className="demo-label">演示模式</span> : null}</h1>
           </div>
           <div className="topbar-right">
-            <span className="badge">
-              <span className={`dot ${health?.dataxConfigured ? "ok" : "warn"}`} />
-              DataXAPI
-            </span>
-            <span className="badge">
-              <span className={`dot ${health?.agentConfigured ? "ok" : "warn"}`} />
-              Agent
-            </span>
-            <Button size="sm" variant="ghost" onClick={onOpenPersona}>
-              编辑画像
-            </Button>
-            <PersonaSwitcher onNew={onNewPersona} />
+            <Clock />
           </div>
         </header>
         <div className="content">{children}</div>

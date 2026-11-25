@@ -9,7 +9,9 @@ import type {
   Recommendation,
 } from "@maitian/shared";
 
-const BASE = import.meta.env.VITE_API_BASE ?? "";
+// VITE_API_BASE configures the dev proxy; requests keep the browser's same origin.
+const BASE = "";
+export const PERSONAS_INVALIDATED = "maitian:personas-invalidated";
 
 export interface ApiErrorBody {
   error?: string;
@@ -28,7 +30,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
@@ -43,7 +45,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       body = undefined;
     }
-    throw new ApiError(body?.message ?? response.statusText, response.status, body);
+    if (response.status === 404 && /^\/api\/personas\//.test(path) && /persona not found/i.test(body?.message ?? "")) {
+      const personaId = decodeURIComponent(path.split("/")[3] ?? "");
+      window.dispatchEvent(new CustomEvent(PERSONAS_INVALIDATED, { detail: { personaId } }));
+      throw new ApiError("正在更新画像，请稍候。", response.status, body);
+    }
+    throw new ApiError(body?.message ?? body?.error ?? response.statusText, response.status, body);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -89,6 +96,7 @@ export interface MediaAsset {
 }
 
 export interface Health {
+  demo: boolean;
   ok: boolean;
   dataxConfigured: boolean;
   agentConfigured: boolean;

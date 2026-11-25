@@ -1,0 +1,109 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { ConversationRepository, type DB } from "@maitian/db";
+
+const TOPICS = [
+  { id: "demo-creator", name: "AI 内容工作流", vertical: "AI 与创作", keywords: ["AI 工作流", "内容创作", "一个人团队"],
+    authors: ["林间工作室", "一人创作实验", "阿树的工具箱", "周末摄影师"],
+    titles: ["一个人的内容工作流", "从脚本到成片，只用一小时", "我的 Agent 记忆管理法", "10 个 Bot 组成的编辑部", "把微信群聊交给 AI 整理", "6 款剪辑工具的真实体验", "拍摄前先做这张清单", "不加班的素材管理方式", "用 AI 读完 50 份财报", "第一次做知识付费的复盘", "小团队的选题周会", "把灵感变成每周三条视频"] },
+  { id: "demo-novel", name: "小说写作技巧", vertical: "网文写作", keywords: ["黄金三章", "开篇钩子", "人物塑造"],
+    authors: ["阿南写作室", "小满故事集", "纸上练习生", "小说观察笔记"],
+    titles: ["开篇先给读者一个问题", "黄金三章的三种写法", "人物为什么总像工具人", "把概述写成有画面的场景", "五个练习写出对白的潜台词", "悬念可以藏在一个动作里", "新手作者的素材整理方法", "长篇大纲从这六格开始", "让反派拥有自己的理由", "三分钟检查故事的节奏", "修改第一稿时先看这一点", "普通生活里也能找到冲突"] },
+];
+
+const xml = (value: string) => value.replace(/[<>&"']/g, (char) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[char]!);
+function demoCover(title: string, index: number): string {
+  const colors = ["#d9c8ff", "#b9e0ec", "#f3d98c", "#c4dcc8", "#efbfbb", "#d6d7ee"];
+  const lines = title.match(/.{1,6}/g) ?? [title];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#f1eee6"/><path d="M0 120H600M0 280H600M0 440H600M0 600H600" stroke="#dedbd4"/><rect x="44" y="48" width="180" height="48" rx="8" fill="${colors[index % colors.length]}"/><text x="62" y="80" font-size="23" font-family="sans-serif" fill="#252525">麦田 · 演示 ${index + 1}</text>${lines.map((line, n) => `<text x="44" y="${230 + n * 100}" font-size="64" font-weight="700" font-family="Microsoft YaHei,PingFang SC,sans-serif" fill="#252525">${xml(line)}</text>`).join("")}<rect x="44" y="700" width="330" height="12" fill="${colors[index % colors.length]}"/><text x="44" y="754" font-size="20" font-family="sans-serif" fill="#777">创作记录 / SAMPLE CONTENT</text></svg>`;
+}
+
+export function seedDemo(db: DB, dataDir: string): void {
+  const spendDay = new Date().toISOString().slice(0, 10); // same daily ledger as the DataX client
+  if (db.prepare("SELECT value FROM meta WHERE key='demo-seed-v1'").get()) {
+    db.prepare("UPDATE OR IGNORE datax_spend SET day=? WHERE day<>?").run(spendDay, spendDay);
+    seedDemoConversations(db);
+    return;
+  }
+  const archiveDir = path.join(dataDir, "archive", "demo");
+  fs.mkdirSync(archiveDir, { recursive: true });
+  const now = new Date().toISOString();
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+  const insert = (table: string, row: Record<string, string | number | null>) => {
+    const keys = Object.keys(row);
+    return Number(db.prepare(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(row)).lastInsertRowid);
+  };
+  db.exec("BEGIN");
+  try {
+    for (const [personaIndex, topic] of TOPICS.entries()) {
+      insert("personas", { id: topic.id, name: topic.name, vertical: topic.vertical,
+        positioning: personaIndex ? "用具体案例，陪新人作者写好第一个故事。" : "记录一个人从选题、拍摄到多平台分发的工作方法。",
+        audience: personaIndex ? "正在练习第一部长篇的新人作者" : "希望稳定更新的独立创作者",
+        goal: "积累读者，验证内容方向", motivation: "把亲自做过的经验整理成可复用的方法", tone: "直接、具体、有案例",
+        taboos: JSON.stringify(["未经核实的结论", "复制他人内容"]), formats: JSON.stringify(["口播", "图文卡片"]),
+        target_followers_min: 5000, target_followers_max: 50000, cadence: "每周 3 条", status: "active", created_at: now, updated_at: now });
+      for (const keyword of topic.keywords) insert("persona_keywords", { persona_id: topic.id, keyword, kind: "include", weight: 1 });
+      for (const platform of ["xiaohongshu", "douyin"]) insert("own_accounts", { id: `${topic.id}-${platform}`, persona_id: topic.id, platform, display_name: `${topic.name} · 演示`, uid: `${topic.id}-${platform}`, enabled: 1, created_at: now });
+      for (const [authorIndex, name] of topic.authors.entries()) {
+        const platform = authorIndex % 2 ? "douyin" : "xiaohongshu";
+        const authorId = `${topic.id}-author-${authorIndex}`;
+        const followers = 7380 + authorIndex * 8127 + personaIndex * 1536;
+        insert("post_authors", { platform, author_id: authorId, name, handle: `sample_${authorIndex}`, bio: "记录创作过程，分享实践经验。演示账号。", followers, following: 128, posts_count: 36 + authorIndex * 17, tier: "micro", url: "https://example.com", raw_json: "{}", last_synced_at: now });
+        insert("benchmark_accounts", { persona_id: topic.id, platform, author_id: authorId, name, url: "https://example.com", followers, tier: "micro", tags: JSON.stringify(["演示", topic.vertical]), note: "用于观察标题、封面与内容结构的演示账号", last_profile_at: now, last_posts_at: now, created_at: now });
+      }
+      for (const [index, title] of topic.titles.entries()) {
+        const authorIndex = index % 4;
+        const platform = authorIndex % 2 ? "douyin" : "xiaohongshu";
+        const postId = `${topic.id}-post-${index}`;
+        const file = path.join(archiveDir, `${postId}.svg`);
+        fs.writeFileSync(file, demoCover(title, index));
+        const bytes = fs.readFileSync(file);
+        const mediaId = insert("media_assets", { platform, post_id: postId, kind: "image", source_url: "https://example.com/demo-cover", url_hash: postId, path: path.relative(dataDir, file), mime: "image/svg+xml", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), downloaded_at: now, metadata_json: '{"demo":true}' });
+        const publishedAt = new Date(Date.now() - (index + 1) * 7_200_000).toISOString();
+        insert("posts", { platform, post_id: postId, author_id: `${topic.id}-author-${authorIndex}`, author_name: topic.authors[authorIndex]!, title,
+          text: `${title}。从一个真实问题出发，拆成准备、实践和复盘三个步骤。这是用于界面开发的演示内容。`, url: "https://example.com", type: index % 3 ? "video" : "image", published_at: publishedAt, duration: index % 3 ? 68 + index * 7 : null,
+          cover_url: `/api/archive/media/${mediaId}/file`, hashtags: JSON.stringify(topic.keywords), raw_json: '{"demo":true}', first_seen_at: now, last_seen_at: now });
+        const likes = 1273 + index * 817;
+        insert("post_metrics", { platform, post_id: postId, collected_at: now, views: platform === "douyin" ? 18732 + index * 17412 : null, likes, comments: 72 + index * 28, favorites: 639 + index * 391, shares: 48 + index * 31 });
+        insert("recommendations", { persona_id: topic.id, day, platform, post_id: postId, score: 94.7 - index * 2.3,
+          reasons_json: JSON.stringify([{ code: "topic_match", label: `命中画像关键词「${topic.keywords[index % 3]}」`, weight: .4, evidence: { keywords: topic.keywords } }, { code: "high_engagement", label: `${likes.toLocaleString("zh-CN")} 次点赞，收藏 ${639 + index * 391} 次，适合观察内容结构`, weight: .3, evidence: { likes } }]), status: "new", created_at: now });
+        if (index < 6) insert("library_items", { persona_id: topic.id, kind: index < 3 ? "inspiration" : "topic", status: ["saved", "saved", "inbox", "selected", "scripting", "used"][index]!, title, angle: "用自己的实践和读者问题，重新组织一个具体案例。", notes: "保留结构参考，补上自己的素材与验证过程。演示条目。", tags: JSON.stringify(topic.keywords.slice(0, 2)), platform, post_id: postId, created_at: now, updated_at: now });
+      }
+    }
+    for (let index = 0; index < 8; index++) {
+      const capability = ["douyin.videos.search", "xiaohongshu.notes.search", "douyin.users.get", "xiaohongshu.users.notes.list"][index % 4]!;
+      const file = path.join(archiveDir, `call-${index}.json`);
+      const result = { demo: true, request_id: `demo-request-${index}`, data: { items: [{ title: TOPICS[0]!.titles[index] }] }, meta: { billing: { amount: .002 } } };
+      fs.writeFileSync(file, JSON.stringify(result, null, 2));
+      insert("datax_calls", { request_id: `demo-request-${index}`, capability, method: "GET", path: `/v1/${capability.replaceAll(".", "/")}`, params_json: JSON.stringify({ keyword: "内容创作", demo: true }), status: index === 7 ? "error" : "ok", http_status: index === 7 ? 429 : 200, amount_usd: index === 7 ? 0 : .002, response_json: JSON.stringify(result), response_path: path.relative(dataDir, file), source: "demo", started_at: now, finished_at: now, duration_ms: 238 + index * 129, error_json: index === 7 ? '{"message":"演示限流状态"}' : '{}' });
+    }
+    insert("datax_spend", { day: spendDay, capability: "douyin.videos.search", calls: 4, usd: .008 });
+    insert("datax_spend", { day: spendDay, capability: "xiaohongshu.notes.search", calls: 3, usd: .006 });
+    insert("meta", { key: "demo-seed-v1", value: now });
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+  seedDemoConversations(db);
+}
+
+function seedDemoConversations(db: DB) {
+  if (db.prepare("SELECT value FROM meta WHERE key='demo-conversations-v1'").get()) return;
+  const repo = new ConversationRepository(db);
+  db.exec("BEGIN");
+  try {
+    for (const topic of TOPICS) {
+      if (!db.prepare("SELECT id FROM personas WHERE id=?").get(topic.id)) continue;
+      for (const [index, offset] of [0, 1, 9].entries()) {
+        const date = new Date(Date.now() - offset * 86_400_000).toISOString();
+        const conversation = repo.create(topic.id);
+        repo.save(conversation.id, [
+          { id: `${conversation.id}-user`, role: "user", content: [`${topic.keywords[0]}有哪些选题方向？`, "帮我分析最近收藏的内容", "接下来一周怎么安排创作？"][index]!, createdAt: date },
+          { id: `${conversation.id}-assistant`, role: "assistant", content: `这是「${topic.name}」的演示历史对话。可以从「${topic.titles[index]}」切入，结合自己的素材整理一个具体案例，再补充读者最关心的问题。`, createdAt: date },
+        ], 0);
+        db.prepare("UPDATE conversations SET created_at=?,updated_at=? WHERE id=?").run(date, date, conversation.id);
+      }
+    }
+    db.prepare("INSERT INTO meta(key,value) VALUES ('demo-conversations-v1',?)").run(new Date().toISOString());
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+}

@@ -21,8 +21,10 @@
     "dev:server": "pnpm --filter @maitian/server dev",
     "dev:web": "pnpm --filter @maitian/web dev",
     "build": "pnpm -r build",
+    "start": "pnpm --filter @maitian/server start",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --if-present test",
+    "test:legacy": "node scripts/test-legacy.mjs",
     "db:migrate": "pnpm --filter @maitian/db migrate",
     "legacy": "node src/hub.mjs"
   },

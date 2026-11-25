@@ -1,0 +1,47 @@
+import { afterEach, expect, it } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createContext, type AppContext } from "../src/context.js";
+import { loadConfig } from "../src/config.js";
+import { registerConversationRoutes } from "../src/routes/conversations.js";
+import { HttpError } from "../src/http.js";
+import { ConversationRepository } from "@maitian/db";
+
+let app: FastifyInstance | undefined;
+let ctx: AppContext | undefined;
+let dir: string | undefined;
+afterEach(async () => { await app?.close(); ctx?.db.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
+it("persists history per persona, rejects stale writes and never resurrects deleted conversations", async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "maitian-conversations-"));
+  const config = { ...loadConfig(), demo: true, dataDir: dir, dbPath: path.join(dir, "demo.db") };
+  ctx = createContext(config);
+  app = Fastify({ logger: false });
+  app.setErrorHandler((error, _request, reply) => reply.code(error instanceof HttpError ? error.statusCode : 400).send({ message: (error as Error).message }));
+  registerConversationRoutes(app, ctx);
+  const base = "/api/personas/demo-novel/conversations";
+  expect((await app.inject(base)).json().items).toHaveLength(3);
+  const created = (await app.inject({ method: "POST", url: base })).json();
+  const messages = [{ id: "user-1", role: "user", content: "黄金三章怎么写？", createdAt: new Date().toISOString() }, { id: "assistant-1", role: "assistant", content: "先明确人物的目标。", createdAt: new Date().toISOString() }];
+  const save = (revision: number) => app!.inject({ method: "PATCH", url: `${base}/${created.id}`, payload: { revision, messages } });
+  const result = await save(0);
+  expect(result.statusCode).toBe(200);
+  expect(result.json().title).toBe("黄金三章怎么写？");
+  expect(result.json().revision).toBe(1);
+  expect((await save(0)).statusCode).toBe(409);
+  expect((await app.inject(`/api/personas/demo-creator/conversations/${created.id}`)).statusCode).toBe(404);
+  expect((await app.inject(`/api/personas/not-a-persona/conversations`)).statusCode).toBe(404);
+  await app.close(); app = undefined; ctx.db.close();
+  ctx = createContext(config);
+  const repo = new ConversationRepository(ctx.db);
+  expect(repo.get(created.id)?.messages).toEqual(messages);
+  expect(repo.list("demo-novel")).toHaveLength(4);
+  app = Fastify({ logger: false });
+  app.setErrorHandler((error, _request, reply) => reply.code(error instanceof HttpError ? error.statusCode : 400).send({ message: (error as Error).message }));
+  registerConversationRoutes(app, ctx);
+  expect((await app.inject({ method: "DELETE", url: `${base}/${created.id}` })).statusCode).toBe(204);
+  expect((await save(1)).statusCode).toBe(404);
+  expect((await app.inject(base)).json().items).toHaveLength(3);
+});

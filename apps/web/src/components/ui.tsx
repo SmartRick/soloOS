@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
-import { useEffect } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { XIcon } from "@phosphor-icons/react";
 
 export function Button({
   variant = "default",
@@ -69,15 +70,7 @@ export function PageHead({
   description?: string;
   actions?: ReactNode;
 }) {
-  return (
-    <div className="page-head">
-      <div>
-        <h1>{title}</h1>
-        {description ? <p>{description}</p> : null}
-      </div>
-      {actions ? <div className="page-actions">{actions}</div> : null}
-    </div>
-  );
+  return null;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
@@ -86,11 +79,11 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="field">
-      <label>{label}</label>
+    <label className="field">
+      <span className="field-label">{label}</span>
       {children}
-      {hint ? <div className="hint">{hint}</div> : null}
-    </div>
+      {hint ? <span className="hint">{hint}</span> : null}
+    </label>
   );
 }
 
@@ -117,22 +110,18 @@ export function Modal({
   children: ReactNode;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
-
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true">
-        <h2>{title}</h2>
-        {subtitle ? <div className="modal-sub">{subtitle}</div> : null}
+    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-overlay" />
+        <Dialog.Content className="modal">
+        <Dialog.Title>{title}</Dialog.Title>
+        {subtitle ? <Dialog.Description className="modal-sub">{subtitle}</Dialog.Description> : <Dialog.Description className="sr-only">填写{title}信息</Dialog.Description>}
+        <Dialog.Close className="modal-close btn btn-ghost" aria-label="关闭"><XIcon size={18} /></Dialog.Close>
         {children}
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

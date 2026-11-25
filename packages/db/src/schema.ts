@@ -307,4 +307,18 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `,
   },
+  { version: 2, name: "agent-conversations", sql: `
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  persona_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '新对话',
+  messages_json TEXT NOT NULL DEFAULT '[]',
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  FOREIGN KEY(persona_id) REFERENCES personas(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS conversations_persona_updated ON conversations(persona_id, updated_at DESC);
+` },
 ];

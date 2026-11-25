@@ -8,7 +8,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const D = path.join(ROOT, 'demo'), PROJ = path.join(D, 'projects');
 if (process.argv.includes('--reset')) fs.rmSync(D, { recursive: true, force: true });
 fs.mkdirSync(PROJ, { recursive: true });
-const cfg = { name: '麦田 · 演示', web: { port: 8788, key: 'demo' }, rootPath: PROJ, driver: 'direct', keepAlive: [],
+const cfg = { name: '麦田 · 演示', web: { port: 8788, key: 'demo', widgetToken: 'demo-widget' }, rootPath: PROJ, driver: 'direct', keepAlive: [],
   site: { name: '课程站', base: 'https://example.com' }, xHandle: 'demo' };
 fs.writeFileSync(path.join(D, 'config.json'), JSON.stringify(cfg, null, 2));
 process.env.MAITIAN_CONFIG = path.join(D, 'config.json');
@@ -69,6 +69,26 @@ if (fresh) {
   setMeta('siteCampaigns', 'on'); setMeta('metricsDay', new Date().toLocaleDateString('zh-CN')); setMeta('doctorDay', new Date().toLocaleDateString('zh-CN'));
   console.log('演示数据已生成：demo/');
 }
-const { startWeb } = await import('./web.mjs');
-startWeb();
-console.log('打开 http://localhost:8788/?key=demo （Ctrl+C 退出）');
+// Account traffic is independent of registered publishing projects; fill both views.
+if (!db.prepare("SELECT value FROM meta WHERE key='demoAccountTraffic'").get()) {
+  const { saveAccountVideos } = await import('./account-traffic.mjs');
+  const eps = db.prepare('SELECT * FROM episodes ORDER BY schedule').all();
+  for (const [platformIndex, platform] of ['bilibili', 'douyin', 'xhs'].entries()) {
+    for (let offset = 30; offset >= 0; offset--) {
+      const at = new Date(Date.now() - offset * 864e5).toISOString();
+      const rows = eps.filter(ep => ep.schedule < at).map((ep, index) => {
+        const age = Math.max(1, (Date.parse(at) - Date.parse(ep.schedule)) / 864e5);
+        const views = Math.round((1367 + index * 1781) * (platformIndex + 1) * (1 - Math.exp(-age / 4)));
+        return { id: ep.id, title: ep.name.split('｜')[0], url: 'https://example.com/', publishedAt: ep.schedule,
+          views, likes: Math.round(views * .037), comments: Math.round(views * .008), favorites: Math.round(views * .021), shares: Math.round(views * .006) };
+      });
+      saveAccountVideos(db, platform, rows, at);
+    }
+  }
+  setMeta('demoAccountTraffic', '1');
+}
+if (!process.argv.includes('--prepare')) {
+  const { startWeb } = await import('./web.mjs');
+  startWeb();
+  console.log('打开 http://localhost:8788/?key=demo （Ctrl+C 退出）');
+}

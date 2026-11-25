@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { HashRouter, useLocation, useNavigate } from "react-router";
 import type { Persona } from "@maitian/shared";
 import { api, type Health } from "./api";
 import { AppShell, type Page } from "./components/AppShell";
@@ -9,12 +10,20 @@ import { PersonasPage } from "./pages/PersonasPage";
 import { BenchmarksPage } from "./pages/BenchmarksPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { ArchivePage } from "./pages/ArchivePage";
-import { AgentPage } from "./pages/AgentPage";
 import { IntelPage } from "./pages/IntelPage";
+import { isOperationsPage, pageForPath } from "./navigation";
+import { Button, Empty } from "./components/ui";
+
+const LazyAgentPage = lazy(() => import("./pages/AgentPage").then((module) => ({ default: module.AgentPage })));
+const OperationsPage = lazy(() => import("./pages/OriginalOperationsPage").then((module) => ({ default: module.OriginalOperationsPage })));
 
 function AppInner() {
   const { current, reload, select } = usePersona();
-  const [page, setPage] = useState<Page>("overview");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const page = pageForPath(location.pathname);
+  const setPage = (next: Page) => navigate(`/${next}`);
+  const operationsPage = page ? isOperationsPage(page) : false;
   const [health, setHealth] = useState<Health | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formPersona, setFormPersona] = useState<Persona | null>(null);
@@ -40,19 +49,22 @@ function AppInner() {
   return (
     <>
       <AppShell
-        page={page}
-        onNavigate={setPage}
+        page={page ?? "board"}
+        fullHeight={page === "agent"}
+        operations={operationsPage}
         health={health}
         onNewPersona={openNew}
         onOpenPersona={openEdit}
       >
-        {page === "overview" ? <OverviewPage health={health} onNavigate={setPage} /> : null}
-        {page === "intel" ? <IntelPage /> : null}
-        {page === "personas" ? <PersonasPage onNavigate={setPage} /> : null}
-        {page === "benchmarks" ? <BenchmarksPage health={health} onNavigate={setPage} /> : null}
-        {page === "library" ? <LibraryPage onNavigate={setPage} /> : null}
+        {page === "overview" ? <OverviewPage key={current?.id} health={health} onNavigate={setPage} /> : null}
+        {page === "intel" ? <IntelPage key={current?.id} demo={health?.demo} /> : null}
+        {page === "personas" ? <PersonasPage key={current?.id} onNavigate={setPage} /> : null}
+        {page === "benchmarks" ? <BenchmarksPage key={current?.id} health={health} onNavigate={setPage} /> : null}
+        {page === "library" ? <LibraryPage key={current?.id} onNavigate={setPage} /> : null}
         {page === "archive" ? <ArchivePage /> : null}
-        {page === "agent" ? <AgentPage /> : null}
+        {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
+        {page && operationsPage ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
+        {!page ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
       </AppShell>
 
       {formOpen ? (
@@ -71,8 +83,8 @@ function AppInner() {
 
 export default function App() {
   return (
-    <PersonaProvider>
+    <HashRouter><PersonaProvider>
       <AppInner />
-    </PersonaProvider>
+    </PersonaProvider></HashRouter>
   );
 }

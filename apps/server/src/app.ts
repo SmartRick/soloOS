@@ -1,5 +1,8 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
+import fs from "node:fs";
+import path from "node:path";
 import { ZodError } from "zod";
 import { DataXApiError, DataXBudgetError, DataXConfigError } from "@maitian/datax";
 import type { AppContext } from "./context.js";
@@ -11,11 +14,15 @@ import { registerLibraryRoutes } from "./routes/library.js";
 import { registerAgentRoutes } from "./routes/agent.js";
 import { registerIntelRoutes } from "./routes/intel.js";
 import { registerMediaRoutes } from "./routes/media.js";
+import { registerOperations } from "./operations.js";
+import { REPO_ROOT } from "./config.js";
+import { registerConversationRoutes } from "./routes/conversations.js";
 
 export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
+      redact: ["req.url", "req.headers.authorization", "req.headers.cookie"],
     },
     bodyLimit: 5 * 1024 * 1024,
   });
@@ -27,8 +34,9 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
 
   app.get("/api/health", async () => ({
     ok: true,
-    dataxConfigured: ctx.datax.configured,
-    agentConfigured: ctx.agent.configured,
+    demo: ctx.config.demo,
+    dataxConfigured: ctx.config.demo || ctx.datax.configured,
+    agentConfigured: ctx.config.demo || ctx.agent.configured,
     personas: ctx.core.personas.list().length,
     dataDir: ctx.config.dataDir,
     time: new Date().toISOString(),
@@ -41,6 +49,13 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerAgentRoutes(app, ctx);
   registerIntelRoutes(app, ctx);
   registerMediaRoutes(app, ctx);
+  registerConversationRoutes(app, ctx);
+  await registerOperations(app, { demo: ctx.config.demo });
+
+  const webDist = path.join(REPO_ROOT, "apps", "web", "dist");
+  if (fs.existsSync(path.join(webDist, "index.html"))) {
+    await app.register(fastifyStatic, { root: webDist, prefix: "/" });
+  }
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) {

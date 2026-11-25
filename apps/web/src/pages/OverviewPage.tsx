@@ -5,13 +5,13 @@ import type { Post } from "@maitian/shared";
 import { usePersona } from "../state/persona";
 import type { Page } from "../components/AppShell";
 import { Cover } from "../components/Cover";
+import { PlatformLogo } from "../components/PlatformLogo";
 import {
   Badge,
   Button,
   Card,
   Empty,
   PageHead,
-  PLATFORM_COLORS,
   PLATFORM_LABELS,
   Stat,
   formatDate,
@@ -103,13 +103,13 @@ export function OverviewPage({
           <Stat value={recommendations.length} label="今日推荐" caption="来自关键词/对标/热榜" />
         </Card>
         <Card>
-          <Stat value={formatMoney(spend)} label="今日 DataX 花费" caption="所有画像合计" />
+          <Stat value={formatMoney(spend)} label={health?.demo ? "示例 DataX 花费" : "今日 DataX 花费"} caption={health?.demo ? "示例账单，不产生实际费用" : "所有画像合计"} />
         </Card>
         <Card>
           <Stat
-            value={health?.dataxConfigured ? "已连接" : "未配置"}
+            value={health?.demo ? "本地演示" : health?.dataxConfigured ? "已连接" : "未配置"}
             label="DataXAPI"
-            caption={health?.agentConfigured ? "Agent 已就绪" : "Agent 未配置"}
+            caption={health?.demo ? "Agent 使用本地示例" : health?.agentConfigured ? "Agent 已就绪" : "Agent 未配置"}
           />
         </Card>
       </div>
@@ -127,10 +127,7 @@ export function OverviewPage({
                 <div style={{ minWidth: 0 }}>
                   <div className="post-title">{post.title || post.text.slice(0, 60)}</div>
                   <div className="post-meta">
-                    <span
-                      className="dot"
-                      style={{ background: PLATFORM_COLORS[post.platform] ?? "var(--t3)", marginTop: 5 }}
-                    />
+                    <PlatformLogo platform={post.platform} />
                     <span>{PLATFORM_LABELS[post.platform] ?? post.platform}</span>
                     <span>{post.authorName}</span>
                     <span>赞 {formatNumber(post.metrics.likes)}</span>

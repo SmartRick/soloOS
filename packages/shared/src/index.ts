@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export interface ConversationMessage { id: string; role: "user" | "assistant"; content: string; createdAt: string }
+export interface ConversationSummary { id: string; personaId: string; title: string; revision: number; createdAt: string; updatedAt: string }
+export interface Conversation extends ConversationSummary { messages: ConversationMessage[] }
+
 export const PLATFORMS = [
   "xiaohongshu",
   "douyin",
