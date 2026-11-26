@@ -1,5 +1,17 @@
-import type { Platform, Post, Recommendation, RecommendationReason } from "@maitian/shared";
-import { asNumber, asString, nowIso, parseJson, type DB, type Row } from "./helpers.js";
+import type {
+  Platform,
+  Post,
+  Recommendation,
+  RecommendationReason,
+} from "@maitian/shared";
+import {
+  asNumber,
+  asString,
+  nowIso,
+  parseJson,
+  type DB,
+  type Row,
+} from "./helpers.js";
 
 export interface RecommendationWithPost extends Recommendation {
   post: Post | null;
@@ -68,18 +80,48 @@ export class RecommendationRepository {
   replaceForDay(
     personaId: string,
     day: string,
-    items: Array<{ platform: Platform; postId: string; score: number; reasons: RecommendationReason[] }>,
+    items: Array<{
+      platform: Platform;
+      postId: string;
+      score: number;
+      reasons: RecommendationReason[];
+    }>,
   ): void {
     this.db.exec("BEGIN");
     try {
-      this.db.prepare("DELETE FROM recommendations WHERE persona_id=? AND day=?").run(personaId, day);
       const insert = this.db.prepare(
         `INSERT INTO recommendations (persona_id, day, platform, post_id, score, reasons_json, status, created_at)
-         VALUES (?,?,?,?,?,?, 'new', ?)`,
+         VALUES (?,?,?,?,?,?, COALESCE((SELECT status FROM recommendations WHERE persona_id=? AND platform=? AND post_id=? ORDER BY day DESC LIMIT 1),'new'), ?)
+         ON CONFLICT(persona_id,day,platform,post_id) DO UPDATE SET score=excluded.score,reasons_json=excluded.reasons_json`,
       );
       for (const item of items) {
-        insert.run(personaId, day, item.platform, item.postId, item.score, JSON.stringify(item.reasons), nowIso());
+        insert.run(
+          personaId,
+          day,
+          item.platform,
+          item.postId,
+          item.score,
+          JSON.stringify(item.reasons),
+          personaId,
+          item.platform,
+          item.postId,
+          nowIso(),
+        );
       }
+      // Refresh unreviewed candidates while retaining saved/ignored feedback and existing IDs.
+      this.db
+        .prepare(
+          `DELETE FROM recommendations
+        WHERE persona_id=? AND day=? AND status='new'
+        AND (platform || ':' || post_id) NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .run(
+          personaId,
+          day,
+          JSON.stringify(
+            items.map((item) => item.platform + ":" + item.postId),
+          ),
+        );
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -92,23 +134,45 @@ export class RecommendationRepository {
       day ??
       (
         this.db
-          .prepare("SELECT MAX(day) AS day FROM recommendations WHERE persona_id=?")
+          .prepare(
+            "SELECT MAX(day) AS day FROM recommendations WHERE persona_id=?",
+          )
           .get(personaId) as { day?: string } | undefined
       )?.day;
     if (!targetDay) return [];
     return (
       this.db
-        .prepare(`${SELECT} WHERE r.persona_id=? AND r.day=? ORDER BY r.score DESC, r.id`)
+        .prepare(
+          `${SELECT} WHERE r.persona_id=? AND r.day=? ORDER BY r.score DESC, r.id`,
+        )
         .all(personaId, targetDay) as Row[]
     ).map(mapRecommendation);
   }
 
   get(id: number): RecommendationWithPost | null {
-    const row = this.db.prepare(`${SELECT} WHERE r.id=?`).get(id) as Row | undefined;
+    const row = this.db.prepare(`${SELECT} WHERE r.id=?`).get(id) as
+      | Row
+      | undefined;
     return row ? mapRecommendation(row) : null;
   }
 
   setStatus(id: number, status: Recommendation["status"]): void {
-    this.db.prepare("UPDATE recommendations SET status=? WHERE id=?").run(status, id);
+    const item = this.get(id);
+    if (item)
+      this.db
+        .prepare(
+          "UPDATE recommendations SET status=? WHERE persona_id=? AND platform=? AND post_id=?",
+        )
+        .run(status, item.personaId, item.platform, item.postId);
+  }
+
+  days(personaId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT DISTINCT day FROM recommendations WHERE persona_id=? ORDER BY day DESC",
+        )
+        .all(personaId) as { day: string }[]
+    ).map((row) => row.day);
   }
 }

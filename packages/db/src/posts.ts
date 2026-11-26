@@ -1,5 +1,12 @@
 import type { Platform, Post, PostAuthor, PostMetrics } from "@maitian/shared";
-import { asNumber, asString, nowIso, parseJson, type DB, type Row } from "./helpers.js";
+import {
+  asNumber,
+  asString,
+  nowIso,
+  parseJson,
+  type DB,
+  type Row,
+} from "./helpers.js";
 
 function mapMetrics(row: Row): PostMetrics {
   return {
@@ -90,7 +97,8 @@ export class AuthorRepository {
       postsCount: asNumber(row.posts_count),
       tier: asString(row.tier, "unknown"),
       url: asString(row.url),
-      lastSyncedAt: row.last_synced_at == null ? null : asString(row.last_synced_at),
+      lastSyncedAt:
+        row.last_synced_at == null ? null : asString(row.last_synced_at),
     };
   }
 }
@@ -98,7 +106,10 @@ export class AuthorRepository {
 export class PostRepository {
   constructor(private readonly db: DB) {}
 
-  upsert(post: Omit<Post, "firstSeenAt" | "lastSeenAt">, raw: unknown = {}): void {
+  upsert(
+    post: Omit<Post, "firstSeenAt" | "lastSeenAt">,
+    raw: unknown = {},
+  ): void {
     const now = nowIso();
     this.db
       .prepare(
@@ -132,7 +143,12 @@ export class PostRepository {
       );
   }
 
-  addMetrics(platform: Platform, postId: string, metrics: PostMetrics, collectedAt = nowIso()): void {
+  addMetrics(
+    platform: Platform,
+    postId: string,
+    metrics: PostMetrics,
+    collectedAt = nowIso(),
+  ): void {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO post_metrics
@@ -153,9 +169,9 @@ export class PostRepository {
   }
 
   get(platform: Platform, postId: string): Post | null {
-    const row = this.db.prepare(`${POST_SELECT} WHERE p.platform=? AND p.post_id=?`).get(platform, postId) as
-      | Row
-      | undefined;
+    const row = this.db
+      .prepare(`${POST_SELECT} WHERE p.platform=? AND p.post_id=?`)
+      .get(platform, postId) as Row | undefined;
     return row ? mapPost(row) : null;
   }
 
@@ -176,13 +192,19 @@ export class PostRepository {
   listByAuthor(platform: Platform, authorId: string, limit = 50): Post[] {
     return (
       this.db
-        .prepare(`${POST_SELECT} WHERE p.platform=? AND p.author_id=? ORDER BY p.published_at DESC LIMIT ?`)
+        .prepare(
+          `${POST_SELECT} WHERE p.platform=? AND p.author_id=? ORDER BY p.published_at DESC LIMIT ?`,
+        )
         .all(platform, authorId, limit) as Row[]
     ).map(mapPost);
   }
 
   recent(limit = 100): Post[] {
-    return (this.db.prepare(`${POST_SELECT} ORDER BY p.last_seen_at DESC LIMIT ?`).all(limit) as Row[]).map(mapPost);
+    return (
+      this.db
+        .prepare(`${POST_SELECT} ORDER BY p.last_seen_at DESC LIMIT ?`)
+        .all(limit) as Row[]
+    ).map(mapPost);
   }
 
   raw(platform: Platform, postId: string): Record<string, unknown> {
@@ -190,6 +212,32 @@ export class PostRepository {
       .prepare("SELECT raw_json FROM posts WHERE platform=? AND post_id=?")
       .get(platform, postId) as { raw_json?: string } | undefined;
     return parseJson<Record<string, unknown>>(row?.raw_json, {});
+  }
+
+  belongsToPersona(
+    personaId: string,
+    platform: Platform,
+    postId: string,
+  ): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM posts p WHERE p.platform=? AND p.post_id=? AND (
+      EXISTS(SELECT 1 FROM benchmark_accounts b WHERE b.persona_id=? AND b.platform=p.platform AND b.author_id=p.author_id) OR
+      EXISTS(SELECT 1 FROM recommendations r WHERE r.persona_id=? AND r.platform=p.platform AND r.post_id=p.post_id) OR
+      EXISTS(SELECT 1 FROM library_items l WHERE l.persona_id=? AND l.platform=p.platform AND l.post_id=p.post_id))`,
+        )
+        .get(platform, postId, personaId, personaId, personaId),
+    );
+  }
+
+  history(platform: Platform, postId: string) {
+    return this.db
+      .prepare(
+        "SELECT collected_at AS collectedAt,views,likes,comments,favorites,shares FROM post_metrics WHERE platform=? AND post_id=? ORDER BY collected_at DESC LIMIT 60",
+      )
+      .all(platform, postId)
+      .reverse();
   }
 
   countByPersona(personaId: string): number {
@@ -205,7 +253,9 @@ export class PostRepository {
 
   latestMetrics(platform: Platform, postId: string): PostMetrics | null {
     const row = this.db
-      .prepare("SELECT * FROM post_metrics WHERE platform=? AND post_id=? ORDER BY collected_at DESC LIMIT 1")
+      .prepare(
+        "SELECT * FROM post_metrics WHERE platform=? AND post_id=? ORDER BY collected_at DESC LIMIT 1",
+      )
       .get(platform, postId) as Row | undefined;
     return row ? mapMetrics(row) : null;
   }

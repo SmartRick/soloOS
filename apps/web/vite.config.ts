@@ -7,28 +7,35 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir, "VITE_");
   const apiTarget = env.VITE_API_BASE || "http://127.0.0.1:8790";
   return {
-  envDir,
-  plugins: [react(), {
-    name: "removed-standalone-view",
-    configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        if (/^\/legacy(?:[/?#]|$)/.test(request.url ?? "")) {
-          response.statusCode = 404;
-          response.end("Not found");
-          return;
-        }
-        next();
-      });
+    envDir,
+    optimizeDeps: {
+      // Prepare the lazy Agent page's dependencies at startup as well.
+      include: ["@assistant-ui/react", "react-markdown", "remark-gfm"],
     },
-  }],
-  server: {
-    port: 5173,
-    proxy: {
-      "/api": {
-        target: apiTarget,
-        changeOrigin: false,
+    plugins: [
+      react(),
+      {
+        name: "removed-standalone-view",
+        configureServer(server) {
+          server.middlewares.use((request, response, next) => {
+            if (/^\/legacy(?:[/?#]|$)/.test(request.url ?? "")) {
+              response.statusCode = 404;
+              response.end("Not found");
+              return;
+            }
+            next();
+          });
+        },
+      },
+    ],
+    server: {
+      port: 5173,
+      proxy: {
+        "/api": {
+          target: apiTarget,
+          changeOrigin: false,
+        },
       },
     },
-  },
   };
 });

@@ -1,4 +1,9 @@
-import type { Persona, Platform, Post, RecommendationReason } from "@maitian/shared";
+import type {
+  Persona,
+  Platform,
+  Post,
+  RecommendationReason,
+} from "@maitian/shared";
 import { engagementOf, median } from "@maitian/shared";
 import type {
   AuthorRepository,
@@ -18,7 +23,9 @@ export interface DiscoverResult {
 }
 
 function dayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    new Date(),
+  );
 }
 
 function ageDays(publishedAt: string | null): number {
@@ -40,7 +47,9 @@ function rawFollowers(raw: Record<string, unknown>): number | null {
 
 function keywordHits(text: string, keywords: string[]): string[] {
   const lower = text.toLowerCase();
-  return keywords.filter((keyword) => keyword && lower.includes(keyword.toLowerCase()));
+  return keywords.filter(
+    (keyword) => keyword && lower.includes(keyword.toLowerCase()),
+  );
 }
 
 export class DiscoveryService {
@@ -53,18 +62,28 @@ export class DiscoveryService {
     private readonly datax: DataXClient,
   ) {}
 
-  async collect(personaId: string, platforms: Platform[] = ["douyin", "xiaohongshu"]): Promise<DiscoverResult> {
+  async collect(
+    personaId: string,
+    platforms: Platform[] = ["douyin", "xiaohongshu"],
+  ): Promise<DiscoverResult> {
     const persona = this.personas.get(personaId);
     if (!persona) throw new Error(`persona not found: ${personaId}`);
     let collected = 0;
     const sources: string[] = [];
-    const primaryKeyword = persona.keywords.find((keyword) => keyword.kind !== "exclude")?.keyword;
+    const primaryKeyword = persona.keywords.find(
+      (keyword) => keyword.kind !== "exclude",
+    )?.keyword;
 
     if (platforms.includes("douyin")) {
       const result = primaryKeyword
         ? await this.datax.call<DataXPost>(
             "douyin.videos.search",
-            { query: primaryKeyword, sort: "popular", published_within: "week", view: "standard" },
+            {
+              query: primaryKeyword,
+              sort: "popular",
+              published_within: "week",
+              view: "standard",
+            },
             { maxPrice: "0.05", cacheTtlMs: 0 },
           )
         : await this.datax.call<DataXPost>(
@@ -83,7 +102,9 @@ export class DiscoveryService {
         this.posts.addMetrics("douyin", post.postId, post.metrics);
         collected += 1;
       }
-      sources.push(primaryKeyword ? `抖音搜索：${primaryKeyword}` : "抖音低粉爆款榜");
+      sources.push(
+        primaryKeyword ? `抖音搜索：${primaryKeyword}` : "抖音低粉爆款榜",
+      );
     }
 
     if (platforms.includes("xiaohongshu")) {
@@ -101,24 +122,53 @@ export class DiscoveryService {
       for (const item of items) {
         const post = normalizePost("xiaohongshu", item, "benchmark");
         const realAuthor = (item.author as { id?: string } | undefined)?.id;
-        post.authorId = realAuthor ? `pgy:${realAuthor}` : `pgy:${post.authorName || "unknown"}`;
+        post.authorId = realAuthor
+          ? `pgy:${realAuthor}`
+          : `pgy:${post.authorName || "unknown"}`;
         this.posts.upsert(post, item);
         this.posts.addMetrics("xiaohongshu", post.postId, post.metrics);
         collected += 1;
       }
-      sources.push(primaryKeyword ? `小红书热门：${primaryKeyword}` : "小红书蒲公英热门");
+      sources.push(
+        primaryKeyword ? `小红书热门：${primaryKeyword}` : "小红书蒲公英热门",
+      );
     }
 
     const recommendations = await this.recommend(personaId);
-    return { collected, recommendations: recommendations.length, day: dayKey(), sources };
+    return {
+      collected,
+      recommendations: recommendations.length,
+      day: dayKey(),
+      sources,
+    };
   }
 
-  async recommend(personaId: string): Promise<Array<{ platform: Platform; postId: string; score: number; reasons: RecommendationReason[] }>> {
+  async recommend(
+    personaId: string,
+  ): Promise<
+    Array<{
+      platform: Platform;
+      postId: string;
+      score: number;
+      reasons: RecommendationReason[];
+    }>
+  > {
     const persona = this.personas.get(personaId);
     if (!persona) throw new Error(`persona not found: ${personaId}`);
-    const benchmarkAuthors = new Set(this.benchmarks.list(personaId).map((item) => `${item.platform}:${item.authorId}`));
+    const benchmarkAuthors = new Set(
+      this.benchmarks
+        .list(personaId)
+        .map((item) => `${item.platform}:${item.authorId}`),
+    );
+    const excluded = persona.keywords
+      .filter((keyword) => keyword.kind === "exclude")
+      .map((keyword) => keyword.keyword);
     const candidates = this.posts
       .recent(400)
+      .filter(
+        (post) =>
+          keywordHits(`${post.title}\n${post.text}`, excluded).length === 0,
+      )
       .filter(
         (post) =>
           benchmarkAuthors.has(`${post.platform}:${post.authorId}`) ||
@@ -152,9 +202,15 @@ export class DiscoveryService {
     }));
   }
 
-  private scorePost(persona: Persona, post: Post): { post: Post; score: number; reasons: RecommendationReason[] } {
+  private scorePost(
+    persona: Persona,
+    post: Post,
+  ): { post: Post; score: number; reasons: RecommendationReason[] } {
     const raw = this.posts.raw(post.platform, post.postId);
-    const followers = rawFollowers(raw) ?? this.authors.get(post.platform, post.authorId)?.followers ?? null;
+    const followers =
+      rawFollowers(raw) ??
+      this.authors.get(post.platform, post.authorId)?.followers ??
+      null;
     const eng = engagementOf(post.metrics);
     const views = post.metrics.views ?? null;
     const age = ageDays(post.publishedAt);
@@ -172,11 +228,19 @@ export class DiscoveryService {
           ? (post.metrics.likes ?? 0) / followers
           : 1;
     const engagementRate =
-      views && views > 0 ? eng / views : followers && followers > 0 ? eng / followers : 0;
+      views && views > 0
+        ? eng / views
+        : followers && followers > 0
+          ? eng / followers
+          : 0;
 
-    const keywords = persona.keywords.filter((keyword) => keyword.kind !== "exclude").map((keyword) => keyword.keyword);
+    const keywords = persona.keywords
+      .filter((keyword) => keyword.kind !== "exclude")
+      .map((keyword) => keyword.keyword);
     const hits = keywordHits(`${post.title}\n${post.text}`, keywords);
-    const topicFit = keywords.length ? clamp01(hits.length / Math.max(2, keywords.length * 0.35)) : 0.4;
+    const topicFit = keywords.length
+      ? clamp01(hits.length / Math.max(2, keywords.length * 0.35))
+      : 0.4;
 
     const targetMin = persona.targetFollowersMin ?? 0;
     const targetMax = persona.targetFollowersMax ?? Number.POSITIVE_INFINITY;
@@ -186,13 +250,17 @@ export class DiscoveryService {
       else {
         const distance =
           followers < targetMin
-            ? Math.log10(Math.max(targetMin, 1)) - Math.log10(Math.max(followers, 1))
-            : Math.log10(Math.max(followers, 1)) - Math.log10(Math.max(targetMax, 1));
+            ? Math.log10(Math.max(targetMin, 1)) -
+              Math.log10(Math.max(followers, 1))
+            : Math.log10(Math.max(followers, 1)) -
+              Math.log10(Math.max(targetMax, 1));
         tierFit = clamp01(1 - distance / 2);
       }
     }
 
-    const outlierScore = clamp01(Math.log1p(Math.max(outlier, 0)) / Math.log1p(6));
+    const outlierScore = clamp01(
+      Math.log1p(Math.max(outlier, 0)) / Math.log1p(6),
+    );
     const engagementScore = clamp01(engagementRate / 0.08);
     const freshness = Math.exp(-age / 7);
     const sourceBoost = post.authorId.startsWith("trending:")
@@ -216,16 +284,30 @@ export class DiscoveryService {
         code: "low_fan_breakout_board",
         label: "来自抖音低粉爆款榜：小体量账号的高播放内容",
         weight: 0.3,
-        evidence: { board: "low_fan", followers, likes: post.metrics.likes, views },
+        evidence: {
+          board: "low_fan",
+          followers,
+          likes: post.metrics.likes,
+          views,
+        },
       });
     }
     if (post.authorId.startsWith("search:")) {
-      const keyword = persona.keywords.find((item) => item.kind !== "exclude")?.keyword;
+      const keyword = persona.keywords.find(
+        (item) => item.kind !== "exclude",
+      )?.keyword;
       reasons.push({
         code: "keyword_search",
-        label: keyword ? `来自「${keyword}」的近期热门搜索` : "来自关键词近期热门搜索",
+        label: keyword
+          ? `来自「${keyword}」的近期热门搜索`
+          : "来自关键词近期热门搜索",
         weight: 0.25,
-        evidence: { query: keyword, followers, likes: post.metrics.likes, views },
+        evidence: {
+          query: keyword,
+          followers,
+          likes: post.metrics.likes,
+          views,
+        },
       });
     }
     if (post.authorId.startsWith("pgy:")) {

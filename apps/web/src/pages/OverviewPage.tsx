@@ -1,23 +1,36 @@
 import { useEffect, useState } from "react";
-import type { Health, RecommendationWithPost } from "../api";
-import { api, type BenchmarkWithAuthor, type DataXCall } from "../api";
-import type { Post } from "@maitian/shared";
+import type { LibraryItem, Post } from "@maitian/shared";
+import {
+  ArrowRightIcon,
+  ArrowsClockwiseIcon,
+  CheckCircleIcon,
+  CircleIcon,
+} from "@phosphor-icons/react";
+import {
+  api,
+  type Health,
+  type BenchmarkWithAuthor,
+  type RecommendationWithPost,
+} from "../api";
 import { usePersona } from "../state/persona";
 import type { Page } from "../components/AppShell";
-import { Cover } from "../components/Cover";
-import { PlatformLogo } from "../components/PlatformLogo";
 import {
-  Badge,
   Button,
-  Card,
-  Empty,
-  PageHead,
-  PLATFORM_LABELS,
-  Stat,
-  formatDate,
-  formatMoney,
   formatNumber,
+  formatMoney,
+  formatDate,
 } from "../components/ui";
+import { ContentTile } from "../components/ContentTile";
+import { ContentDetail } from "../components/ContentDetail";
+import {
+  EmptyState,
+  MetricStrip,
+  Notice,
+  LoadingGrid,
+  IconButton,
+} from "../components/WorkspaceUi";
+import { LIBRARY_STAGES } from "../components/LibraryEditor";
+import { PlatformLogo } from "../components/PlatformLogo";
 
 export function OverviewPage({
   health,
@@ -27,151 +40,287 @@ export function OverviewPage({
   onNavigate: (page: Page) => void;
 }) {
   const { current } = usePersona();
-  const [benchmarks, setBenchmarks] = useState<BenchmarkWithAuthor[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [recommendations, setRecommendations] = useState<RecommendationWithPost[]>([]);
-  const [calls, setCalls] = useState<DataXCall[]>([]);
-  const [spend, setSpend] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-
+  const [benchmarks, setBenchmarks] = useState<BenchmarkWithAuthor[]>([]),
+    [recommendations, setRecommendations] = useState<RecommendationWithPost[]>(
+      [],
+    ),
+    [library, setLibrary] = useState<LibraryItem[]>([]);
+  const [spend, setSpend] = useState(0),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [detail, setDetail] = useState<RecommendationWithPost | null>(null),
+    [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!current) {
-      setBenchmarks([]);
-      setPosts([]);
-      setRecommendations([]);
+      setLoading(false);
       return;
     }
-    let cancelled = false;
-    Promise.all([
+    let active = true;
+    setLoading(true);
+    void Promise.all([
       api.benchmarks(current.id),
-      api.posts(current.id, { limit: 8 }),
       api.recommendations(current.id),
-      api.calls({ limit: 5 }),
+      api.library(current.id),
       api.spend(),
     ])
-      .then(([benchmarkResult, postResult, recommendationResult, callResult, spendResult]) => {
-        if (cancelled) return;
-        setBenchmarks(benchmarkResult.items);
-        setPosts(postResult.items);
-        setRecommendations(recommendationResult.items);
-        setCalls(callResult.items);
-        setSpend(spendResult.totalUsd);
-        setError(null);
+      .then(([b, r, l, s]) => {
+        if (!active) return;
+        setBenchmarks(b.items);
+        setRecommendations(r.items.filter((row) => row.status !== "ignored"));
+        setLibrary(l.items);
+        setSpend(s.totalUsd);
+        setError("");
       })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      .catch((reason: Error) => {
+        if (active) setError(reason.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [current]);
-
-  const recentPosts = (
-    recommendations.length
-      ? recommendations.map((item) => item.post).filter((post): post is Post => Boolean(post))
-      : posts
-  ).slice(0, 8);
-
+  }, [current?.id, refresh]);
+  const active = library.filter((item) => item.status !== "archived");
+  const saved = new Set(
+    library.map((item) => item.platform + ":" + item.postId),
+  );
+  const save = async (item: RecommendationWithPost) => {
+    if (!current || !item.post) return;
+    try {
+      const record = await api.saveLibrary({
+        personaId: current.id,
+        title: item.post.title,
+        platform: item.platform,
+        postId: item.postId,
+        notes: item.reasons.map((r) => r.label).join("；"),
+      });
+      setLibrary((prev) => [
+        record,
+        ...prev.filter((row) => row.id !== record.id),
+      ]);
+      await api.setRecommendationStatus(item.id, "saved");
+      setNotice("已加入内容库");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
   return (
-    <>
-      <PageHead
-        title={current ? `${current.name} · 总览` : "总览"}
-        description={
-          current
-            ? current.positioning || "先完善画像定位、关键词和对标账号，推荐和复盘会更准确。"
-            : "创建一个画像，把小红书/抖音账号归到它下面，再添加对标账号。"
-        }
-        actions={
-          <>
-            <Button size="sm" onClick={() => onNavigate("benchmarks")}>
-              管理对标
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => onNavigate("agent")}>
-              问 Agent
-            </Button>
-          </>
-        }
+    <div className="workspace">
+      <Notice message={error} error onClose={() => setError("")} />
+      <Notice message={notice} onClose={() => setNotice("")} />
+      <MetricStrip
+        items={[
+          {
+            label: "推荐内容",
+            value: recommendations.length,
+            note: recommendations[0]?.day || "尚未采集",
+          },
+          { label: "内容收藏", value: active.length, note: "当前画像" },
+          {
+            label: "待创作",
+            value: active.filter((item) =>
+              ["selected", "scripting"].includes(item.status),
+            ).length,
+            note: "已计划与创作中",
+          },
+          {
+            label: "跟踪账号",
+            value: benchmarks.filter((item) => item.active).length,
+            note:
+              new Set(benchmarks.map((item) => item.platform)).size + " 个平台",
+          },
+        ]}
       />
-
-      {error ? <div className="error-box">{error}</div> : null}
-
-      <div className="grid grid-4" style={{ marginBottom: 16 }}>
-        <Card>
-          <Stat value={benchmarks.length} label="对标账号" caption="已归档到当前画像" />
-        </Card>
-        <Card>
-          <Stat value={recommendations.length} label="今日推荐" caption="来自关键词/对标/热榜" />
-        </Card>
-        <Card>
-          <Stat value={formatMoney(spend)} label={health?.demo ? "示例 DataX 花费" : "今日 DataX 花费"} caption={health?.demo ? "示例账单，不产生实际费用" : "所有画像合计"} />
-        </Card>
-        <Card>
-          <Stat
-            value={health?.demo ? "本地演示" : health?.dataxConfigured ? "已连接" : "未配置"}
-            label="DataXAPI"
-            caption={health?.demo ? "Agent 使用本地示例" : health?.agentConfigured ? "Agent 已就绪" : "Agent 未配置"}
-          />
-        </Card>
+      <div className="ui-section-title overview-section-heading">
+        <h3>
+          值得关注的内容 <span>{current?.name}</span>
+        </h3>
+        <div className="ui-actions">
+          <IconButton
+            label="刷新概览"
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            <ArrowsClockwiseIcon size={17} />
+          </IconButton>
+          <button
+            className="ui-text-button"
+            onClick={() => onNavigate("intel")}
+          >
+            查看全部
+            <ArrowRightIcon size={15} />
+          </button>
+        </div>
       </div>
-
-      <div className="grid grid-2">
-        <Card title="最近情报" note={recentPosts.length ? `${recentPosts.length} 条` : "还没有采集"}>
-          {recentPosts.length === 0 ? (
-            <Empty>
-              {current ? "还没有推荐。去「每日情报」采集今日爆款。" : "先创建画像。"}
-            </Empty>
-          ) : (
-            recentPosts.map((post) => (
-              <div className="post-row" key={`${post.platform}:${post.postId}`}>
-                <Cover src={post.coverUrl} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="post-title">{post.title || post.text.slice(0, 60)}</div>
-                  <div className="post-meta">
-                    <PlatformLogo platform={post.platform} />
-                    <span>{PLATFORM_LABELS[post.platform] ?? post.platform}</span>
-                    <span>{post.authorName}</span>
-                    <span>赞 {formatNumber(post.metrics.likes)}</span>
-                    <span>评 {formatNumber(post.metrics.comments)}</span>
-                    <span>藏 {formatNumber(post.metrics.favorites)}</span>
-                    <span>{formatDate(post.publishedAt)}</span>
+      {loading ? (
+        <LoadingGrid />
+      ) : recommendations.length ? (
+        <div className="content-grid overview-content-grid">
+          {recommendations
+            .slice(0, 8)
+            .filter((item) => item.post)
+            .map((item) => (
+              <ContentTile
+                key={item.id}
+                post={item.post!}
+                score={item.score}
+                reasons={item.reasons}
+                saved={saved.has(item.platform + ":" + item.postId)}
+                onOpen={() => setDetail(item)}
+                onSave={() => void save(item)}
+              />
+            ))}
+        </div>
+      ) : (
+        <EmptyState
+          title="开始收集当前画像的内容"
+          description="添加对标账号，获取推荐，再把值得创作的内容存进内容库。"
+          action={
+            <Button variant="primary" onClick={() => onNavigate("benchmarks")}>
+              添加对标账号
+            </Button>
+          }
+        />
+      )}
+      <div className="overview-bottom-grid">
+        <section className="workspace-section">
+          <div className="ui-section-title">
+            <h3>创作进度</h3>
+            <button
+              className="ui-text-button"
+              onClick={() => onNavigate("library")}
+            >
+              内容库
+              <ArrowRightIcon size={14} />
+            </button>
+          </div>
+          <div className="overview-progress">
+            {LIBRARY_STAGES.map((stage) => {
+              const count = active.filter((item) =>
+                stage.id === "saved"
+                  ? ["saved", "inbox"].includes(item.status)
+                  : item.status === stage.id,
+              ).length;
+              return (
+                <button key={stage.id} onClick={() => onNavigate("library")}>
+                  <span className={"stage-dot stage-" + stage.id} />
+                  <span>{stage.label}</span>
+                  <div>
+                    <i
+                      style={{
+                        width:
+                          (active.length
+                            ? Math.max(3, (count / active.length) * 100)
+                            : 0) + "%",
+                      }}
+                    />
                   </div>
-                </div>
-              </div>
-            ))
-          )}
-        </Card>
-
-        <Card title="最近 API 调用" note="全部存档">
-          {calls.length === 0 ? (
-            <Empty>还没有调用 DataXAPI。</Empty>
-          ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>能力</th>
-                  <th>状态</th>
-                  <th>费用</th>
-                  <th>时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {calls.map((call) => (
-                  <tr key={call.id}>
-                    <td className="mono">{call.capability}</td>
-                    <td>
-                      <Badge tone={call.status === "ok" ? "good" : call.status === "error" ? "crit" : "warn"}>
-                        {call.status}
-                      </Badge>
-                    </td>
-                    <td>{formatMoney(call.amountUsd)}</td>
-                    <td className="faint">{formatDate(call.startedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+                  <strong>{count}</strong>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+        <section className="workspace-section">
+          <div className="ui-section-title">
+            <h3>跟踪账号</h3>
+            <button
+              className="ui-text-button"
+              onClick={() => onNavigate("benchmarks")}
+            >
+              管理
+              <ArrowRightIcon size={14} />
+            </button>
+          </div>
+          {benchmarks.slice(0, 4).map((item) => (
+            <button
+              className="overview-account"
+              key={item.id}
+              onClick={() => onNavigate("benchmarks")}
+            >
+              <span className={"account-avatar tone-" + (item.id % 4)}>
+                {item.name.slice(0, 1)}
+              </span>
+              <span>
+                <strong>{item.name}</strong>
+                <small>
+                  <PlatformLogo platform={item.platform} />
+                  {item.postCount} 条作品
+                </small>
+              </span>
+              <b>{formatNumber(item.followers)}</b>
+            </button>
+          ))}
+          {!benchmarks.length ? (
+            <p className="ui-muted">暂未添加对标账号</p>
+          ) : null}
+        </section>
+        <section className="workspace-section overview-service">
+          <div className="ui-section-title">
+            <h3>数据服务</h3>
+            <button
+              className="ui-text-button"
+              onClick={() => onNavigate("archive")}
+            >
+              查看记录
+              <ArrowRightIcon size={14} />
+            </button>
+          </div>
+          <div>
+            <span>DataXAPI</span>
+            <b>
+              {health?.dataxConfigured ? (
+                <CheckCircleIcon size={14} />
+              ) : (
+                <CircleIcon size={14} />
+              )}{" "}
+              {health?.demo
+                ? "本地演示"
+                : health?.dataxConfigured
+                  ? "已配置"
+                  : "未配置"}
+            </b>
+          </div>
+          <div>
+            <span>Agent</span>
+            <b>
+              {health?.agentConfigured ? (
+                <CheckCircleIcon size={14} />
+              ) : (
+                <CircleIcon size={14} />
+              )}{" "}
+              {health?.demo
+                ? "演示回答"
+                : health?.agentConfigured
+                  ? "已配置"
+                  : "未配置"}
+            </b>
+          </div>
+          <div>
+            <span>{health?.demo ? "示例账单" : "当日账单费用"}</span>
+            <strong>{formatMoney(spend)}</strong>
+          </div>
+          <p>
+            {health?.demo
+              ? "本地样例不产生实际费用"
+              : "费用统计包含全部画像，按数据服务账单记录。"}
+          </p>
+        </section>
       </div>
-    </>
+      {detail?.post ? (
+        <ContentDetail
+          post={detail.post}
+          reasons={detail.reasons}
+          onClose={() => setDetail(null)}
+          onSaved={(item) =>
+            setLibrary((prev) => [
+              item,
+              ...prev.filter((row) => row.id !== item.id),
+            ])
+          }
+        />
+      ) : null}
+    </div>
   );
 }

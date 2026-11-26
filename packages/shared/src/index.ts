@@ -213,7 +213,7 @@ export const libraryItemInputSchema = z.object({
   status: z.enum(["inbox", "saved", "selected", "scripting", "used", "archived"]).default("saved"),
   title: z.string().trim().max(200).default(""),
   angle: z.string().trim().max(1000).default(""),
-  notes: z.string().trim().max(2000).default(""),
+  notes: z.string().trim().max(30000).default(""),
   tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
   platform: platformSchema.optional(),
   postId: z.string().trim().max(200).optional(),

@@ -1,204 +1,340 @@
-import { useEffect, useState } from "react";
-import type { RecommendationWithPost } from "../api";
-import { api } from "../api";
-import { usePersona } from "../state/persona";
-import { Cover } from "../components/Cover";
-import { PlatformLogo } from "../components/PlatformLogo";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Post } from "@maitian/shared";
 import {
-  Badge,
-  Button,
-  Card,
-  Empty,
-  PageHead,
-  PLATFORM_LABELS,
-  formatDate,
-  formatNumber,
-} from "../components/ui";
+  ArrowsClockwiseIcon,
+  SquaresFourIcon,
+  ListBulletsIcon,
+} from "@phosphor-icons/react";
+import { api, type RecommendationWithPost } from "../api";
+import { usePersona } from "../state/persona";
+import { Button, Select, PLATFORM_LABELS } from "../components/ui";
+import { ContentTile } from "../components/ContentTile";
+import { ContentDetail } from "../components/ContentDetail";
+import {
+  EmptyState,
+  FilterTabs,
+  IconButton,
+  LoadingGrid,
+  Notice,
+  SearchBox,
+} from "../components/WorkspaceUi";
 
 export function IntelPage({ demo = false }: { demo?: boolean }) {
   const { current } = usePersona();
   const [items, setItems] = useState<RecommendationWithPost[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [mediaBusy, setMediaBusy] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const load = () => {
+  const [saved, setSaved] = useState(new Set<string>());
+  const [days, setDays] = useState<string[]>([]);
+  const [day, setDay] = useState("");
+  const [displayDay, setDisplayDay] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("score");
+  const [view, setView] = useState("grid");
+  const [loading, setLoading] = useState(true);
+  const [collecting, setCollecting] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [detail, setDetail] = useState<RecommendationWithPost | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const loadVersion = useRef(0);
+  const key = (post: Post) => post.platform + ":" + post.postId;
+  const load = useCallback(async () => {
     if (!current) {
-      setItems([]);
+      setLoading(false);
       return;
     }
-    api
-      .recommendations(current.id)
-      .then((result) => setItems(result.items))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-  };
-
-  useEffect(load, [current]);
-
+    const version = ++loadVersion.current;
+    const [result, library] = await Promise.all([
+      api.recommendations(current.id, day || undefined),
+      api.library(current.id),
+    ]);
+    if (version !== loadVersion.current) return;
+    setItems(result.items);
+    setDays(result.days);
+    setDisplayDay(result.day);
+    setSaved(
+      new Set(
+        library.items
+          .filter((item) => item.postId)
+          .map((item) => item.platform + ":" + item.postId),
+      ),
+    );
+  }, [current?.id, day]);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    void load()
+      .catch((reason: Error) => {
+        if (active) setError(reason.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      ++loadVersion.current;
+    };
+  }, [load]);
   const collect = async () => {
     if (!current) return;
-    setLoading(true);
-    setError(null);
-    setMessage(null);
+    setCollecting(true);
+    setError("");
     try {
-      const result = await api.discover(current.id, ["douyin", "xiaohongshu"]);
-      setMessage(`采集 ${result.collected} 条，生成 ${result.recommendations} 条推荐（${result.sources.join("、")}）`);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const result = await api.discover(current.id);
+      if (day) setDay("");
+      else await load();
+      setNotice(
+        demo
+          ? "本地演示内容已更新"
+          : "已采集 " +
+              result.collected +
+              " 条内容，生成 " +
+              result.recommendations +
+              " 条推荐",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setLoading(false);
+      setCollecting(false);
     }
   };
-
-  const save = async (item: RecommendationWithPost, kind: "inspiration" | "topic") => {
+  const save = async (item: RecommendationWithPost) => {
     if (!current || !item.post) return;
+    setBusy(key(item.post));
+    setError("");
     try {
       await api.saveLibrary({
         personaId: current.id,
-        kind,
-        status: kind === "topic" ? "selected" : "saved",
         title: item.post.title,
-        angle: "",
-        notes: item.reasons.map((reason) => reason.label).join("；"),
-        tags: [],
         platform: item.platform,
-        postId: item.post.postId,
+        postId: item.postId,
+        notes: item.reasons.map((r) => r.label).join("；"),
       });
       await api.setRecommendationStatus(item.id, "saved");
-      setMessage(kind === "topic" ? "已加入选题库" : "已加入灵感库");
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const ignore = async (item: RecommendationWithPost) => {
-    await api.setRecommendationStatus(item.id, "ignored");
-    setItems((prev) => prev.filter((row) => row.id !== item.id));
-  };
-
-  const archiveMedia = async (item: RecommendationWithPost) => {
-    if (!item.post) return;
-    setMediaBusy(item.id);
-    setError(null);
-    try {
-      const asset = await api.archiveMedia(item.platform, item.post.postId);
-      setMessage(`素材已存档：${asset.path}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setSaved((prev) => new Set([...prev, key(item.post!)]));
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === item.id ? { ...row, status: "saved" } : row,
+        ),
+      );
+      setNotice("已加入内容库，可随时补充创作角度");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setMediaBusy(null);
+      setBusy(null);
     }
   };
-
-  if (!current) {
+  const ignore = async (item: RecommendationWithPost) => {
+    setError("");
+    try {
+      const status = item.status === "ignored" ? "new" : "ignored";
+      await api.setRecommendationStatus(item.id, status);
+      setItems((prev) =>
+        prev.map((row) => (row.id === item.id ? { ...row, status } : row)),
+      );
+      setNotice(status === "ignored" ? "已忽略，可在筛选中恢复" : "已恢复推荐");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+  const archive = async (item: RecommendationWithPost) => {
+    if (!item.post) return;
+    setBusy(key(item.post));
+    setError("");
+    try {
+      await api.archiveMedia(item.platform, item.postId);
+      setNotice("素材已保存到数据存档");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const visible = useMemo(
+    () =>
+      items
+        .filter((item) => {
+          if (!item.post) return false;
+          if (
+            filter === "ignored"
+              ? item.status !== "ignored"
+              : item.status === "ignored"
+          )
+            return false;
+          if (filter === "saved" && !saved.has(key(item.post))) return false;
+          if (platform && item.platform !== platform) return false;
+          return [item.post.title, item.post.authorName, item.post.text]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.toLowerCase());
+        })
+        .sort((a, b) =>
+          sort === "score"
+            ? b.score - a.score
+            : sort === "likes"
+              ? (b.post?.metrics.likes ?? 0) - (a.post?.metrics.likes ?? 0)
+              : (b.post?.publishedAt ?? "").localeCompare(
+                  a.post?.publishedAt ?? "",
+                ),
+        ),
+    [items, filter, saved, platform, query, sort],
+  );
+  if (!current)
     return (
-      <>
-        <PageHead title="每日情报" description="先创建画像，再采集适合该赛道的爆款内容。" />
-        <Card>
-          <Empty>还没有画像。</Empty>
-        </Card>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <PageHead
-        title="每日情报"
-        description="按当前画像的定位、关键词和目标体量，从对标账号、抖音低粉爆款榜、小红书热门里挑选内容，并给出推荐理由。"
-        actions={
-          <Button variant="primary" size="sm" onClick={() => void collect()} disabled={loading}>
-            {loading ? "采集中…" : "采集今日爆款"}
-          </Button>
-        }
+      <EmptyState
+        title="先创建一个创作画像"
+        description="画像用于归档推荐内容和收藏记录。"
       />
-      {error ? <div className="error-box">{error}</div> : null}
-      {message ? <div className="info-box">{message}</div> : null}
-      <div className="info-box" style={{ background: "rgba(0,0,0,.04)", color: "var(--t2)" }}>
-        {demo ? "演示模式使用本地样例，采集、存档和 Agent 对话均不产生费用。" : "采集会调用 DataXAPI：抖音低粉爆款榜约 $0.002，小红书热门约 $0.04；所有响应和媒体都会存档。"}
-      </div>
-
-      {items.length === 0 ? (
-        <Card>
-          <Empty>
-            今天还没有推荐。点右上角「采集今日爆款」，或先去「对标账号」添加几个账号。
-          </Empty>
-        </Card>
-      ) : (
-        <div className="grid grid-2">
-          {items.map((item) => {
-            const post = item.post;
-            if (!post) return null;
-            return (
-              <Card key={item.id}>
-                <div className="row" style={{ alignItems: "flex-start", gap: 12 }}>
-                  <Cover src={post.coverUrl} />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="row wrap" style={{ marginBottom: 4 }}>
-                      <PlatformLogo platform={post.platform} />
-                      <Badge>{PLATFORM_LABELS[post.platform] ?? post.platform}</Badge>
-                      <Badge tone="info">匹配 {Math.round(item.score)}</Badge>
-                      <span className="faint" style={{ marginLeft: "auto", fontSize: 11.5 }}>
-                        {formatDate(post.publishedAt)}
-                      </span>
-                    </div>
-                    <div className="post-title" style={{ fontSize: 14 }}>
-                      {post.title || post.text.slice(0, 80)}
-                    </div>
-                    <div className="post-meta">
-                      <span>{post.authorName}</span>
-                      <span>赞 {formatNumber(post.metrics.likes)}</span>
-                      <span>评 {formatNumber(post.metrics.comments)}</span>
-                      <span>藏 {formatNumber(post.metrics.favorites)}</span>
-                      {post.metrics.views != null ? <span>播放 {formatNumber(post.metrics.views)}</span> : null}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ margin: "10px 0" }}>
-                  {item.reasons.map((reason) => (
-                    <div
-                      key={reason.code}
-                      style={{ display: "flex", gap: 6, fontSize: 12.5, color: "var(--t2)", marginBottom: 4 }}
-                    >
-                      <span style={{ color: "var(--accent)" }}>•</span>
-                      <span>{reason.label}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="row wrap">
-                  {post.url ? (
-                    <Button size="sm" variant="ghost" onClick={() => window.open(post.url, "_blank")}>
-                      打开原帖
-                    </Button>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void archiveMedia(item)}
-                    disabled={mediaBusy === item.id}
-                  >
-                    {mediaBusy === item.id ? "存档中…" : "存档素材"}
-                  </Button>
-                  <Button size="sm" onClick={() => void save(item, "inspiration")}>
-                    收藏灵感
-                  </Button>
-                  <Button size="sm" variant="primary" onClick={() => void save(item, "topic")}>
-                    加入选题
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => void ignore(item)}>
-                    不感兴趣
-                  </Button>
-                </div>
-              </Card>
-            );
-          })}
+    );
+  return (
+    <div className="workspace">
+      <Notice message={error} error onClose={() => setError("")} />
+      <Notice message={notice} onClose={() => setNotice("")} />
+      <div className="workspace-toolbar">
+        <div className="workspace-filters">
+          <SearchBox value={query} onChange={setQuery} />
+          <Select
+            aria-label="筛选平台"
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value)}
+          >
+            <option value="">全部平台</option>
+            {[...new Set(items.map((item) => item.platform))].map((id) => (
+              <option key={id} value={id}>
+                {PLATFORM_LABELS[id]}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="推荐日期"
+            value={day || displayDay}
+            onChange={(e) => setDay(e.target.value)}
+          >
+            {days.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </Select>
         </div>
+        <Button
+          variant="primary"
+          disabled={collecting}
+          onClick={() => void collect()}
+        >
+          <ArrowsClockwiseIcon
+            size={16}
+            className={collecting ? "is-spinning" : ""}
+          />
+          {collecting ? "采集中" : "更新情报"}
+        </Button>
+      </div>
+      <div className="workspace-subbar">
+        <FilterTabs
+          value={filter}
+          onChange={setFilter}
+          items={[
+            {
+              id: "all",
+              label: "推荐内容",
+              count: items.filter((item) => item.status !== "ignored").length,
+            },
+            {
+              id: "saved",
+              label: "已收藏",
+              count: items.filter(
+                (item) => item.post && saved.has(key(item.post)),
+              ).length,
+            },
+            {
+              id: "ignored",
+              label: "已忽略",
+              count: items.filter((item) => item.status === "ignored").length,
+            },
+          ]}
+        />
+        <div className="ui-actions">
+          <Select
+            aria-label="内容排序"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            <option value="score">匹配优先</option>
+            <option value="latest">最新发布</option>
+            <option value="likes">点赞最多</option>
+          </Select>
+          <div className="ui-view-switch">
+            <IconButton
+              label="卡片视图"
+              aria-pressed={view === "grid"}
+              onClick={() => setView("grid")}
+            >
+              <SquaresFourIcon size={18} />
+            </IconButton>
+            <IconButton
+              label="紧凑视图"
+              aria-pressed={view === "list"}
+              onClick={() => setView("list")}
+            >
+              <ListBulletsIcon size={18} />
+            </IconButton>
+          </div>
+        </div>
+      </div>
+      {loading ? (
+        <LoadingGrid />
+      ) : visible.length ? (
+        <div className={"content-grid " + (view === "list" ? "is-list" : "")}>
+          {visible.map((item) => (
+            <ContentTile
+              key={item.id}
+              post={item.post!}
+              score={item.score}
+              reasons={item.reasons}
+              ignored={item.status === "ignored"}
+              saved={saved.has(key(item.post!))}
+              busy={busy === key(item.post!)}
+              onOpen={() => setDetail(item)}
+              onSave={() => void save(item)}
+              onIgnore={() => void ignore(item)}
+              onArchive={() => void archive(item)}
+            />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          title={query ? "没有匹配的内容" : "暂无推荐内容"}
+          description={
+            query
+              ? "换个关键词或调整筛选条件。"
+              : "点击更新情报，按当前画像获取内容。"
+          }
+          action={
+            !query ? (
+              <Button onClick={() => void collect()} disabled={collecting}>
+                获取推荐
+              </Button>
+            ) : undefined
+          }
+        />
       )}
-    </>
+      <div className="workspace-endnote">
+        {visible.length} 条内容 · {displayDay || "尚未采集"}
+        {demo ? " · 本地演示" : ""}
+      </div>
+      {detail?.post ? (
+        <ContentDetail
+          post={detail.post}
+          reasons={detail.reasons}
+          onClose={() => setDetail(null)}
+          onSaved={() => {
+            setSaved((prev) => new Set([...prev, key(detail.post!)]));
+            void api.setRecommendationStatus(detail.id, "saved");
+          }}
+        />
+      ) : null}
+    </div>
   );
 }

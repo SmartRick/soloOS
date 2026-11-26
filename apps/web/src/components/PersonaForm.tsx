@@ -12,6 +12,7 @@ const DEFAULT_FORM = {
   motivation: "",
   tone: "",
   keywords: "",
+  excludeKeywords: "",
   formats: "",
   targetFollowersMin: "",
   targetFollowersMax: "",
@@ -39,7 +40,14 @@ export function PersonaForm({
           goal: persona.goal,
           motivation: persona.motivation,
           tone: persona.tone,
-          keywords: persona.keywords.map((keyword) => keyword.keyword).join("、"),
+          keywords: persona.keywords
+            .filter((keyword) => keyword.kind !== "exclude")
+            .map((keyword) => keyword.keyword)
+            .join("、"),
+          excludeKeywords: persona.keywords
+            .filter((keyword) => keyword.kind === "exclude")
+            .map((keyword) => keyword.keyword)
+            .join("、"),
           formats: persona.formats.join("、"),
           targetFollowersMin: persona.targetFollowersMin?.toString() ?? "",
           targetFollowersMax: persona.targetFollowersMax?.toString() ?? "",
@@ -51,8 +59,9 @@ export function PersonaForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
-    setForm((prev) => ({ ...prev, [key]: event.target.value }));
+  const set =
+    (key: keyof typeof form) => (event: { target: { value: string } }) =>
+      setForm((prev) => ({ ...prev, [key]: event.target.value }));
 
   const submit = async () => {
     setSaving(true);
@@ -74,11 +83,29 @@ export function PersonaForm({
         taboos: split(form.taboos),
         formats: split(form.formats),
         cadence: form.cadence.trim(),
-        keywords: split(form.keywords).map((keyword) => ({ keyword, kind: "include" as const, weight: 1 })),
+        keywords: [
+          ...split(form.keywords).map((keyword) => ({
+            ...(persona?.keywords.find(
+              (item) => item.keyword === keyword && item.kind !== "exclude",
+            ) ?? { kind: "include" as const, weight: 1 }),
+            keyword,
+          })),
+          ...split(form.excludeKeywords).map((keyword) => ({
+            ...(persona?.keywords.find(
+              (item) => item.keyword === keyword && item.kind === "exclude",
+            ) ?? { weight: 1 }),
+            keyword,
+            kind: "exclude" as const,
+          })),
+        ],
       };
-      if (form.targetFollowersMin) input.targetFollowersMin = Number(form.targetFollowersMin);
-      if (form.targetFollowersMax) input.targetFollowersMax = Number(form.targetFollowersMax);
-      const saved = persona ? await api.updatePersona(persona.id, input) : await api.createPersona(input);
+      if (form.targetFollowersMin)
+        input.targetFollowersMin = Number(form.targetFollowersMin);
+      if (form.targetFollowersMax)
+        input.targetFollowersMax = Number(form.targetFollowersMax);
+      const saved = persona
+        ? await api.updatePersona(persona.id, input)
+        : await api.createPersona(input);
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -96,43 +123,93 @@ export function PersonaForm({
       {error ? <div className="error-box">{error}</div> : null}
       <div className="grid grid-2">
         <Field label="画像名称">
-          <Input value={form.name} onChange={set("name")} placeholder="小说写作技巧" />
+          <Input
+            value={form.name}
+            onChange={set("name")}
+            placeholder="小说写作技巧"
+          />
         </Field>
         <Field label="赛道">
-          <Input value={form.vertical} onChange={set("vertical")} placeholder="网文写作 / 知识管理" />
+          <Input
+            value={form.vertical}
+            onChange={set("vertical")}
+            placeholder="网文写作 / 知识管理"
+          />
         </Field>
       </div>
       <Field label="一句话定位">
-        <Input value={form.positioning} onChange={set("positioning")} placeholder="帮新人作者写出能签约的开篇" />
+        <Input
+          value={form.positioning}
+          onChange={set("positioning")}
+          placeholder="帮新人作者写出能签约的开篇"
+        />
       </Field>
       <div className="grid grid-2">
         <Field label="目标受众">
-          <Textarea value={form.audience} onChange={set("audience")} placeholder="18–30 岁，首次写网文，卡在开篇" />
+          <Textarea
+            value={form.audience}
+            onChange={set("audience")}
+            placeholder="18–30 岁，首次写网文，卡在开篇"
+          />
         </Field>
         <Field label="做这个号的目的">
-          <Textarea value={form.goal} onChange={set("goal")} placeholder="涨粉 → 写作课 / 咨询" />
+          <Textarea
+            value={form.goal}
+            onChange={set("goal")}
+            placeholder="涨粉 → 写作课 / 咨询"
+          />
         </Field>
       </div>
-      <Field label="创作动机" hint="这段会进入 Agent 上下文，帮助它理解你为什么做这个号。">
-        <Textarea value={form.motivation} onChange={set("motivation")} placeholder="自己扑街过，想系统复盘…" />
+      <Field
+        label="创作动机"
+        hint="这段会进入 Agent 上下文，帮助它理解你为什么做这个号。"
+      >
+        <Textarea
+          value={form.motivation}
+          onChange={set("motivation")}
+          placeholder="自己扑街过，想系统复盘…"
+        />
       </Field>
       <div className="grid grid-2">
         <Field label="文风">
-          <Input value={form.tone} onChange={set("tone")} placeholder="直接、案例多、少术语" />
+          <Input
+            value={form.tone}
+            onChange={set("tone")}
+            placeholder="直接、案例多、少术语"
+          />
         </Field>
         <Field label="更新频率">
-          <Input value={form.cadence} onChange={set("cadence")} placeholder="每周 3 条" />
+          <Input
+            value={form.cadence}
+            onChange={set("cadence")}
+            placeholder="每周 3 条"
+          />
         </Field>
       </div>
-      <Field label="领域关键词" hint="用顿号或逗号分隔，后续用于搜索、推荐和趋势匹配。">
-        <Textarea value={form.keywords} onChange={set("keywords")} placeholder="黄金三章、开篇钩子、签约、爽点" />
+      <Field
+        label="领域关键词"
+        hint="用顿号或逗号分隔，后续用于搜索、推荐和趋势匹配。"
+      >
+        <Textarea
+          value={form.keywords}
+          onChange={set("keywords")}
+          placeholder="黄金三章、开篇钩子、签约、爽点"
+        />
       </Field>
       <div className="grid grid-2">
         <Field label="内容形式" hint="口播、图文卡片、录屏、对比图…">
-          <Input value={form.formats} onChange={set("formats")} placeholder="口播、图文卡片、对比图" />
+          <Input
+            value={form.formats}
+            onChange={set("formats")}
+            placeholder="口播、图文卡片、对比图"
+          />
         </Field>
         <Field label="红线 / 禁忌" hint="用顿号分隔。">
-          <Input value={form.taboos} onChange={set("taboos")} placeholder="洗稿、必爆承诺、卖焦虑" />
+          <Input
+            value={form.taboos}
+            onChange={set("taboos")}
+            placeholder="洗稿、必爆承诺、卖焦虑"
+          />
         </Field>
       </div>
       <div className="grid grid-2">
@@ -153,11 +230,22 @@ export function PersonaForm({
           />
         </Field>
       </div>
+      <Field label="排除关键词" hint="推荐时避开这些主题，多个词用顿号分隔。">
+        <Input
+          value={form.excludeKeywords}
+          onChange={set("excludeKeywords")}
+          placeholder="招聘、代写、广告"
+        />
+      </Field>
       <div className="modal-actions">
         <Button variant="ghost" onClick={onClose} disabled={saving}>
           取消
         </Button>
-        <Button variant="primary" onClick={submit} disabled={saving || !form.name.trim()}>
+        <Button
+          variant="primary"
+          onClick={submit}
+          disabled={saving || !form.name.trim()}
+        >
           {saving ? "保存中…" : "保存画像"}
         </Button>
       </div>

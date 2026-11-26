@@ -1,5 +1,12 @@
-import type { LibraryItem, LibraryItemInput } from "@maitian/shared";
-import { asNumber, asString, nowIso, parseJson, type DB, type Row } from "./helpers.js";
+import type { LibraryItem, LibraryItemInput, Platform } from "@maitian/shared";
+import {
+  asNumber,
+  asString,
+  nowIso,
+  parseJson,
+  type DB,
+  type Row,
+} from "./helpers.js";
 
 function mapItem(row: Row): LibraryItem {
   return {
@@ -11,7 +18,10 @@ function mapItem(row: Row): LibraryItem {
     angle: asString(row.angle),
     notes: asString(row.notes),
     tags: parseJson<string[]>(row.tags, []),
-    platform: row.platform == null ? null : (asString(row.platform) as LibraryItem["platform"]),
+    platform:
+      row.platform == null
+        ? null
+        : (asString(row.platform) as LibraryItem["platform"]),
     postId: row.post_id == null ? null : asString(row.post_id),
     episodeId: row.episode_id == null ? null : asString(row.episode_id),
     createdAt: asString(row.created_at),
@@ -23,6 +33,22 @@ export class LibraryRepository {
   constructor(private readonly db: DB) {}
 
   create(input: LibraryItemInput): LibraryItem {
+    if (input.platform && input.postId) {
+      const existing = this.findBySource(
+        input.personaId,
+        input.platform,
+        input.postId,
+      );
+      if (existing) {
+        if (
+          input.kind === "topic" &&
+          existing.kind === "inspiration" &&
+          ["inbox", "saved"].includes(existing.status)
+        )
+          return this.update(existing.id, { status: "selected" })!;
+        return existing;
+      }
+    }
     const now = nowIso();
     this.db
       .prepare(
@@ -51,7 +77,9 @@ export class LibraryRepository {
         `SELECT * FROM library_items WHERE persona_id=? AND COALESCE(platform,'')=COALESCE(?,'')
          AND COALESCE(post_id,'')=COALESCE(?,'') ORDER BY id DESC LIMIT 1`,
       )
-      .get(input.personaId, input.platform ?? null, input.postId ?? null) as Row | undefined;
+      .get(input.personaId, input.platform ?? null, input.postId ?? null) as
+      | Row
+      | undefined;
     if (!row) throw new Error("library item insert failed");
     return mapItem(row);
   }
@@ -69,40 +97,68 @@ export class LibraryRepository {
     }
     return (
       this.db
-        .prepare(`SELECT * FROM library_items WHERE ${where.join(" AND ")} ORDER BY updated_at DESC`)
+        .prepare(
+          `SELECT * FROM library_items WHERE ${where.join(" AND ")} ORDER BY updated_at DESC`,
+        )
         .all(...params) as Row[]
     ).map(mapItem);
   }
 
-  update(id: number, patch: { status?: string; title?: string; angle?: string; notes?: string; tags?: string[]; episodeId?: string }): LibraryItem | null {
-    const row = this.db.prepare("SELECT * FROM library_items WHERE id=?").get(id) as Row | undefined;
+  update(
+    id: number,
+    patch: {
+      status?: string;
+      title?: string;
+      angle?: string;
+      notes?: string;
+      tags?: string[];
+      episodeId?: string;
+      platform?: Platform | null;
+    },
+  ): LibraryItem | null {
+    const row = this.db
+      .prepare("SELECT * FROM library_items WHERE id=?")
+      .get(id) as Row | undefined;
     if (!row) return null;
     this.db
       .prepare(
-        `UPDATE library_items SET status=COALESCE(?,status), title=COALESCE(?,title), angle=COALESCE(?,angle),
-         notes=COALESCE(?,notes), tags=COALESCE(?,tags), episode_id=COALESCE(?,episode_id), updated_at=? WHERE id=?`,
+        `UPDATE library_items SET kind=CASE WHEN ? IN ('selected','scripting','used') THEN 'topic' ELSE kind END, status=COALESCE(?,status), title=COALESCE(?,title), angle=COALESCE(?,angle),
+         notes=COALESCE(?,notes), tags=COALESCE(?,tags), episode_id=COALESCE(?,episode_id), platform=CASE WHEN ? THEN ? ELSE platform END, updated_at=? WHERE id=?`,
       )
       .run(
+        patch.status ?? null,
         patch.status ?? null,
         patch.title ?? null,
         patch.angle ?? null,
         patch.notes ?? null,
         patch.tags ? JSON.stringify(patch.tags) : null,
         patch.episodeId ?? null,
+        patch.platform !== undefined && row.post_id == null ? 1 : 0,
+        patch.platform ?? null,
         nowIso(),
         id,
       );
-    return mapItem(this.db.prepare("SELECT * FROM library_items WHERE id=?").get(id) as Row);
+    return mapItem(
+      this.db.prepare("SELECT * FROM library_items WHERE id=?").get(id) as Row,
+    );
   }
 
   get(id: number): LibraryItem | null {
-    const row = this.db.prepare("SELECT * FROM library_items WHERE id=?").get(id) as Row | undefined;
+    const row = this.db
+      .prepare("SELECT * FROM library_items WHERE id=?")
+      .get(id) as Row | undefined;
     return row ? mapItem(row) : null;
   }
 
-  findBySource(personaId: string, platform: string, postId: string): LibraryItem | null {
+  findBySource(
+    personaId: string,
+    platform: string,
+    postId: string,
+  ): LibraryItem | null {
     const row = this.db
-      .prepare("SELECT * FROM library_items WHERE persona_id=? AND platform=? AND post_id=?")
+      .prepare(
+        "SELECT * FROM library_items WHERE persona_id=? AND platform=? AND post_id=?",
+      )
       .get(personaId, platform, postId) as Row | undefined;
     return row ? mapItem(row) : null;
   }

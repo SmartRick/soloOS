@@ -17,6 +17,7 @@ import { registerMediaRoutes } from "./routes/media.js";
 import { registerOperations } from "./operations.js";
 import { REPO_ROOT } from "./config.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
+import { registerContentRoutes } from "./routes/content.js";
 
 export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
@@ -50,6 +51,7 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerIntelRoutes(app, ctx);
   registerMediaRoutes(app, ctx);
   registerConversationRoutes(app, ctx);
+  registerContentRoutes(app, ctx);
   await registerOperations(app, { demo: ctx.config.demo });
 
   const webDist = path.join(REPO_ROOT, "apps", "web", "dist");

@@ -1,0 +1,152 @@
+import type { Post, RecommendationReason } from "@maitian/shared";
+import {
+  BookmarkSimpleIcon,
+  HeartIcon,
+  ChatCircleIcon,
+  ArrowSquareOutIcon,
+  DownloadSimpleIcon,
+  EyeSlashIcon,
+  PlayIcon,
+} from "@phosphor-icons/react";
+import { Cover } from "./Cover";
+import { PlatformLogo } from "./PlatformLogo";
+import { formatNumber, formatDate, PLATFORM_LABELS } from "./ui";
+import { ActionMenu, IconButton, openExternal } from "./WorkspaceUi";
+
+export function ContentTile({
+  post,
+  score,
+  reasons = [],
+  saved = false,
+  busy = false,
+  onOpen,
+  onSave,
+  onIgnore,
+  onArchive,
+  ignored = false,
+}: {
+  post: Post;
+  score?: number;
+  reasons?: RecommendationReason[];
+  saved?: boolean;
+  busy?: boolean;
+  onOpen: () => void;
+  onSave: () => void;
+  onIgnore?: () => void;
+  ignored?: boolean;
+  onArchive?: () => void;
+}) {
+  return (
+    <article className="content-tile">
+      <div className="content-tile-visual">
+        <button
+          className="content-tile-cover"
+          onClick={onOpen}
+          aria-label={`查看内容：${post.title}`}
+        >
+          <Cover
+            src={post.coverUrl}
+            className="content-cover"
+            alt={post.title}
+          />
+          {post.type === "video" ? (
+            <span className="content-video">
+              <PlayIcon size={12} weight="fill" />
+              {post.duration
+                ? `${Math.floor(post.duration / 60)}:${String(Math.round(post.duration % 60)).padStart(2, "0")}`
+                : "视频"}
+            </span>
+          ) : (
+            <span className="content-video">图文</span>
+          )}
+        </button>
+        <span className="content-platform">
+          <PlatformLogo platform={post.platform} />
+          <span>{PLATFORM_LABELS[post.platform]}</span>
+        </span>
+        {score !== undefined ? (
+          <span className="content-score" title="画像匹配分">
+            {Math.round(score)}
+            <small>匹配</small>
+          </span>
+        ) : null}
+      </div>
+      <div className="content-tile-body">
+        <button className="content-tile-title" onClick={onOpen}>
+          {post.title || post.text.slice(0, 60)}
+        </button>
+        <div className="content-author">
+          <span className="mini-avatar">{post.authorName.slice(0, 1)}</span>
+          <span>{post.authorName || "未知作者"}</span>
+          <time>{formatDate(post.publishedAt).split(" ")[0]}</time>
+        </div>
+        <div className="content-numbers">
+          <span title="点赞">
+            <HeartIcon size={14} />
+            {formatNumber(post.metrics.likes)}
+          </span>
+          <span title="收藏">
+            <BookmarkSimpleIcon size={14} />
+            {formatNumber(post.metrics.favorites)}
+          </span>
+          <span title="评论">
+            <ChatCircleIcon size={14} />
+            {formatNumber(post.metrics.comments)}
+          </span>
+        </div>
+        {reasons.length ? (
+          <button
+            className="content-reason"
+            onClick={onOpen}
+            title={reasons.map((item) => item.label).join("；")}
+          >
+            {reasons[0]?.label}
+          </button>
+        ) : null}
+        <footer className="content-tile-footer">
+          <IconButton
+            label={saved ? "已加入内容库" : "加入内容库"}
+            className={saved ? "is-saved" : ""}
+            disabled={saved || busy}
+            onClick={onSave}
+          >
+            <BookmarkSimpleIcon size={17} weight={saved ? "fill" : "regular"} />
+          </IconButton>
+          <button className="content-detail-link" onClick={onOpen}>
+            查看详情
+          </button>
+          <ActionMenu
+            label={`更多：${post.title}`}
+            items={[
+              {
+                label: "打开原帖",
+                icon: <ArrowSquareOutIcon size={16} />,
+                action: () => openExternal(post.url),
+                disabled: !/^https?:/.test(post.url),
+              },
+              ...(onArchive
+                ? [
+                    {
+                      label: "存档素材",
+                      icon: <DownloadSimpleIcon size={16} />,
+                      action: onArchive,
+                      disabled: busy,
+                    },
+                  ]
+                : []),
+              ...(onIgnore
+                ? [
+                    {
+                      label: ignored ? "恢复推荐" : "不感兴趣",
+                      icon: <EyeSlashIcon size={16} />,
+                      action: onIgnore,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </footer>
+      </div>
+    </article>
+  );
+}

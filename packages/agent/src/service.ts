@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
+import {
+  Agent,
+  type AgentEvent,
+  type AgentTool,
+} from "@earendil-works/pi-agent-core";
 import type { CoreServices } from "@maitian/core";
 import type { AgentRunRepository } from "@maitian/db";
-import { AgentNotConfiguredError, resolveAgentModel, type AgentModelConfig } from "./model.js";
+import {
+  AgentNotConfiguredError,
+  resolveAgentModel,
+  type AgentModelConfig,
+} from "./model.js";
 import { createAgentTools } from "./tools.js";
 
 export interface ChatMessage {
@@ -12,7 +20,13 @@ export interface ChatMessage {
 
 export type AgentStreamEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; phase: "start" | "end"; name: string; args?: unknown; isError?: boolean }
+  | {
+      type: "tool";
+      phase: "start" | "end";
+      name: string;
+      args?: unknown;
+      isError?: boolean;
+    }
   | { type: "error"; message: string }
   | { type: "done"; text: string };
 
@@ -31,7 +45,10 @@ function buildSystemPrompt(
 ): string {
   const historyText = history
     .slice(-12)
-    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
+    .map(
+      (message) =>
+        `${message.role === "user" ? "用户" : "助手"}：${message.content}`,
+    )
     .join("\n")
     .slice(-6000);
 
@@ -80,6 +97,7 @@ export class AgentService {
   }
 
   async run(options: AgentRunOptions): Promise<void> {
+    if (options.signal?.aborted) return;
     const persona = this.core.personas.get(options.personaId);
     if (!persona) throw new Error(`persona not found: ${options.personaId}`);
 
@@ -90,7 +108,12 @@ export class AgentService {
 
     const { models, model } = resolveAgentModel(this.config);
     const context = this.core.personas.context(options.personaId);
-    const systemPrompt = buildSystemPrompt(persona.name, context, options.messages.slice(0, -1), this.tools);
+    const systemPrompt = buildSystemPrompt(
+      persona.name,
+      context,
+      options.messages.slice(0, -1),
+      this.tools,
+    );
     const runId = randomUUID();
     this.runs.start({
       id: runId,
@@ -115,18 +138,34 @@ export class AgentService {
     let runError: string | null = null;
 
     agent.subscribe((event: AgentEvent) => {
-      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+      if (
+        event.type === "message_update" &&
+        event.assistantMessageEvent.type === "text_delta"
+      ) {
         fullText += event.assistantMessageEvent.delta;
         options.onEvent({ type: "text", text: fullText });
         return;
       }
       if (event.type === "tool_execution_start") {
-        toolCalls.push({ name: event.toolName, args: event.args, phase: "start" });
-        options.onEvent({ type: "tool", phase: "start", name: event.toolName, args: event.args });
+        toolCalls.push({
+          name: event.toolName,
+          args: event.args,
+          phase: "start",
+        });
+        options.onEvent({
+          type: "tool",
+          phase: "start",
+          name: event.toolName,
+          args: event.args,
+        });
         return;
       }
       if (event.type === "tool_execution_end") {
-        toolCalls.push({ name: event.toolName, phase: "end", isError: event.isError });
+        toolCalls.push({
+          name: event.toolName,
+          phase: "end",
+          isError: event.isError,
+        });
         options.onEvent({
           type: "tool",
           phase: "end",
@@ -136,19 +175,47 @@ export class AgentService {
       }
     });
 
+    const abort = () => agent.abort();
+    options.signal?.addEventListener("abort", abort, { once: true });
     try {
+      if (options.signal?.aborted) {
+        this.runs.finish(runId, {
+          result: fullText,
+          toolCalls,
+          status: "cancelled",
+        });
+        return;
+      }
       await agent.prompt(last.content);
     } catch (error) {
       if (options.signal?.aborted) {
-        this.runs.finish(runId, { result: fullText, toolCalls, status: "cancelled" });
+        this.runs.finish(runId, {
+          result: fullText,
+          toolCalls,
+          status: "cancelled",
+        });
         return;
       }
       runError = error instanceof Error ? error.message : String(error);
       options.onEvent({ type: "error", message: runError });
-      this.runs.finish(runId, { result: fullText, toolCalls, status: "failed" });
+      this.runs.finish(runId, {
+        result: fullText,
+        toolCalls,
+        status: "failed",
+      });
       throw error;
+    } finally {
+      options.signal?.removeEventListener("abort", abort);
     }
 
+    if (options.signal?.aborted) {
+      this.runs.finish(runId, {
+        result: fullText,
+        toolCalls,
+        status: "cancelled",
+      });
+      return;
+    }
     this.runs.finish(runId, { result: fullText, toolCalls, status: "done" });
     options.onEvent({ type: "done", text: fullText });
   }

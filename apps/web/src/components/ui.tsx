@@ -1,4 +1,10 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { XIcon } from "@phosphor-icons/react";
 
@@ -12,8 +18,19 @@ export function Button({
   size?: "md" | "sm";
 }) {
   const variantClass =
-    variant === "primary" ? "btn-primary" : variant === "ghost" ? "btn-ghost" : variant === "danger" ? "btn-danger" : "";
-  return <button className={`btn ${variantClass} ${size === "sm" ? "btn-sm" : ""} ${className}`} {...props} />;
+    variant === "primary"
+      ? "btn-primary"
+      : variant === "ghost"
+        ? "btn-ghost"
+        : variant === "danger"
+          ? "btn-danger"
+          : "";
+  return (
+    <button
+      className={`btn ${variantClass} ${size === "sm" ? "btn-sm" : ""} ${className}`}
+      {...props}
+    />
+  );
 }
 
 export function Card({
@@ -51,7 +68,15 @@ export function Badge({
   return <span className={`badge ${cls}`}>{children}</span>;
 }
 
-export function Stat({ value, label, caption }: { value: ReactNode; label: string; caption?: string }) {
+export function Stat({
+  value,
+  label,
+  caption,
+}: {
+  value: ReactNode;
+  label: string;
+  caption?: string;
+}) {
   return (
     <div className="stat">
       <div className="val">{value}</div>
@@ -61,23 +86,19 @@ export function Stat({ value, label, caption }: { value: ReactNode; label: strin
   );
 }
 
-export function PageHead({
-  title,
-  description,
-  actions,
-}: {
-  title: string;
-  description?: string;
-  actions?: ReactNode;
-}) {
-  return null;
-}
-
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
   return (
     <label className="field">
       <span className="field-label">{label}</span>
@@ -111,14 +132,29 @@ export function Modal({
   onClose: () => void;
 }) {
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content className="modal">
-        <Dialog.Title>{title}</Dialog.Title>
-        {subtitle ? <Dialog.Description className="modal-sub">{subtitle}</Dialog.Description> : <Dialog.Description className="sr-only">填写{title}信息</Dialog.Description>}
-        <Dialog.Close className="modal-close btn btn-ghost" aria-label="关闭"><XIcon size={18} /></Dialog.Close>
-        {children}
+          <Dialog.Title>{title}</Dialog.Title>
+          {subtitle ? (
+            <Dialog.Description className="modal-sub">
+              {subtitle}
+            </Dialog.Description>
+          ) : (
+            <Dialog.Description className="sr-only">
+              填写{title}信息
+            </Dialog.Description>
+          )}
+          <Dialog.Close className="modal-close btn btn-ghost" aria-label="关闭">
+            <XIcon size={18} />
+          </Dialog.Close>
+          {children}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -140,7 +176,12 @@ export function formatDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export const PLATFORM_LABELS: Record<string, string> = {

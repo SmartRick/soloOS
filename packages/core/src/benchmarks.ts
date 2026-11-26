@@ -149,6 +149,7 @@ export class BenchmarkService {
   async refreshPersona(personaId: string): Promise<Array<{ id: number; ok: boolean; error?: string }>> {
     const results: Array<{ id: number; ok: boolean; error?: string }> = [];
     for (const benchmark of this.benchmarks.list(personaId)) {
+      if (!benchmark.active) continue;
       try {
         await this.sync(benchmark.id);
         results.push({ id: benchmark.id, ok: true });

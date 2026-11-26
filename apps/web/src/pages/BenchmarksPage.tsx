@@ -1,275 +1,661 @@
-import { useEffect, useState } from "react";
-import type { Health } from "../api";
-import { api, type BenchmarkWithAuthor } from "../api";
-import type { Platform } from "@maitian/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Platform, Post } from "@maitian/shared";
+import {
+  PlusIcon,
+  ArrowsClockwiseIcon,
+  PencilSimpleIcon,
+  PauseIcon,
+  PlayIcon,
+  ArrowSquareOutIcon,
+  TrashIcon,
+  ArrowRightIcon,
+} from "@phosphor-icons/react";
+import {
+  api,
+  type Health,
+  type BenchmarkWithAuthor,
+  type BenchmarkDetailData,
+} from "../api";
 import { usePersona } from "../state/persona";
 import type { Page } from "../components/AppShell";
 import {
-  Badge,
   Button,
-  Card,
-  Empty,
   Field,
   Input,
-  PageHead,
-  PLATFORM_COLORS,
-  PLATFORM_LABELS,
-  Select,
   Textarea,
-  formatDate,
+  Select,
   formatNumber,
+  formatDate,
+  PLATFORM_LABELS,
 } from "../components/ui";
+import {
+  ActionMenu,
+  EmptyState,
+  IconButton,
+  MetricStrip,
+  Notice,
+  Panel,
+  SearchBox,
+  openExternal,
+} from "../components/WorkspaceUi";
+import { ContentTile } from "../components/ContentTile";
+import { ContentDetail } from "../components/ContentDetail";
+import { PlatformLogo } from "../components/PlatformLogo";
 
-const PLATFORMS: Platform[] = [
-  "xiaohongshu",
-  "douyin",
-  "bilibili",
-  "kuaishou",
-  "channels",
-  "youtube",
-  "x",
-  "instagram",
-  "threads",
-];
-
-export function BenchmarksPage({ health, onNavigate }: { health: Health | null; onNavigate: (page: Page) => void }) {
+function BenchmarkForm({
+  item,
+  onClose,
+  onSaved,
+}: {
+  item?: BenchmarkWithAuthor;
+  onClose: () => void;
+  onSaved: (message?: string) => void;
+}) {
   const { current } = usePersona();
-  const [items, setItems] = useState<BenchmarkWithAuthor[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [syncing, setSyncing] = useState<number | "all" | null>(null);
   const [form, setForm] = useState({
-    platform: "" as Platform | "",
-    url: "",
+    platform: item?.platform ?? "",
+    url: item?.url ?? "",
     id: "",
-    note: "",
-    tags: "",
+    name: item?.name ?? "",
+    tags: item?.tags.join("、") ?? "",
+    note: item?.note ?? "",
     sync: true,
   });
-
-  const load = () => {
-    if (!current) {
-      setItems([]);
-      return;
-    }
-    api
-      .benchmarks(current.id)
-      .then((result) => {
-        setItems(result.items);
-        setError(null);
-      })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-  };
-
-  useEffect(load, [current]);
-
-  const add = async () => {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const submit = async () => {
     if (!current) return;
-    setAdding(true);
-    setError(null);
+    setBusy(true);
+    setError("");
     try {
-      const result = await api.addBenchmark(current.id, {
-        platform: form.platform || undefined,
-        url: form.url.trim() || undefined,
-        id: form.id.trim() || undefined,
-        note: form.note.trim(),
-        tags: form.tags
-          .split(/[、,，]/)
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-        sync: form.sync,
-      });
-      if (result.syncError) setError(`账号已添加，但同步失败：${result.syncError}`);
-      setForm((prev) => ({ ...prev, url: "", id: "", note: "", tags: "" }));
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const tags = form.tags
+        .split(/[、,，]/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+      if (item) {
+        await api.updateBenchmark(current.id, item.id, {
+          name: form.name,
+          tags,
+          note: form.note,
+        });
+        onSaved();
+      } else {
+        const result = await api.addBenchmark(current.id, {
+          platform: form.platform || undefined,
+          url: form.url.trim() || undefined,
+          id: form.id.trim() || undefined,
+          name: form.name.trim() || undefined,
+          tags,
+          note: form.note,
+          sync: form.sync,
+        });
+        onSaved(
+          result.syncError
+            ? "账号已添加，同步未完成：" + result.syncError
+            : undefined,
+        );
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setAdding(false);
+      setBusy(false);
     }
   };
-
-  const sync = async (id: number) => {
-    setSyncing(id);
-    setError(null);
-    try {
-      await api.syncBenchmark(id);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncing(null);
-    }
-  };
-
-  const refreshAll = async () => {
-    if (!current) return;
-    setSyncing("all");
-    setError(null);
-    try {
-      const result = await api.refreshBenchmarks(current.id);
-      const failed = result.results.filter((item) => !item.ok);
-      if (failed.length) setError(`${failed.length} 个账号同步失败：${failed.map((item) => item.error).join("；")}`);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncing(null);
-    }
-  };
-
-  if (!current) {
-    return (
-      <>
-        <PageHead title="对标账号" description="先创建一个画像，再添加对标账号。" />
-        <Card>
-          <Empty>
-            还没有画像。
-            <Button size="sm" variant="primary" onClick={() => onNavigate("personas")} style={{ marginLeft: 10 }}>
-              去创建画像
-            </Button>
-          </Empty>
-        </Card>
-      </>
-    );
-  }
-
   return (
-    <>
-      <PageHead
-        title="对标账号"
-        description="通过主页链接、分享文本或平台 ID 添加对标账号。DataXAPI 会解析资料、粉丝量级和最近作品，并归档到当前画像。"
-        actions={
-          <Button size="sm" onClick={() => void refreshAll()} disabled={syncing !== null || items.length === 0}>
-            {syncing === "all" ? "同步中…" : "全部同步"}
-          </Button>
-        }
-      />
-
-      {!health?.dataxConfigured ? (
-        <div className="info-box">
-          未配置 DATAXAPI_API_KEY。添加/同步对标账号会失败；请在项目根目录 `.env` 中填写后重启服务。
-        </div>
-      ) : null}
-      {error ? <div className="error-box">{error}</div> : null}
-
-      <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 340px", alignItems: "start" }}>
-        <div className="grid" style={{ gap: 12 }}>
-          {items.length === 0 ? (
-            <Card>
-              <Empty>还没有对标账号。右侧添加第一个。</Empty>
-            </Card>
-          ) : (
-            items.map((item) => (
-              <Card key={item.id}>
-                <div className="benchmark-head">
-                  <div className="benchmark-avatar">{item.name.slice(0, 1) || "?"}</div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="row wrap">
-                      <span className="benchmark-name">{item.name || item.authorId}</span>
-                      <span
-                        className="dot"
-                        style={{ background: PLATFORM_COLORS[item.platform] ?? "var(--t3)" }}
-                      />
-                      <Badge>{PLATFORM_LABELS[item.platform] ?? item.platform}</Badge>
-                      <Badge tone="info">{item.tier}</Badge>
-                    </div>
-                    <div className="benchmark-meta">
-                      粉丝 {formatNumber(item.followers ?? item.authorFollowers)} · 作品 {item.postCount} ·
-                      最近同步 {formatDate(item.lastPostsAt ?? item.lastProfileAt)}
-                    </div>
-                    {item.tags.length ? (
-                      <div className="row wrap" style={{ marginTop: 6 }}>
-                        {item.tags.map((tag) => (
-                          <Badge key={tag}>{tag}</Badge>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="row">
-                    <Button size="sm" variant="ghost" onClick={() => void sync(item.id)} disabled={syncing !== null}>
-                      {syncing === item.id ? "同步中…" : "同步"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => {
-                        if (!window.confirm(`移除对标账号「${item.name}」？`)) return;
-                        void api.removeBenchmark(item.id).then(load);
-                      }}
-                    >
-                      移除
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))
-          )}
-        </div>
-
-        <Card title="添加对标账号" note="主页链接 / ID">
-          <Field label="平台" hint="留空则按链接自动识别。">
-            <Select
-              value={form.platform}
-              onChange={(event) => setForm((prev) => ({ ...prev, platform: event.target.value as Platform | "" }))}
+    <Panel
+      title={item ? "编辑对标账号" : "添加对标账号"}
+      description={
+        item ? undefined : "输入主页链接或分享文本，也可以使用平台账号 ID。"
+      }
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Notice message={error} error />
+        {item ? (
+          <Field label="账号名称">
+            <Input
+              required
+              maxLength={80}
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </Field>
+        ) : (
+          <>
+            <Field label="平台">
+              <Select
+                value={form.platform}
+                onChange={(e) =>
+                  setForm({ ...form, platform: e.target.value as Platform })
+                }
+              >
+                <option value="">从链接自动识别</option>
+                {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="主页链接 / 分享文本">
+              <Textarea
+                autoFocus
+                rows={3}
+                maxLength={2000}
+                value={form.url}
+                onChange={(e) => setForm({ ...form, url: e.target.value })}
+                placeholder="粘贴小红书、抖音等平台的主页链接"
+              />
+            </Field>
+            <Field
+              label="平台账号 ID"
+              hint="填写链接或账号 ID 中的任意一项即可"
             >
-              <option value="">自动识别</option>
-              {PLATFORMS.map((platform) => (
-                <option key={platform} value={platform}>
-                  {PLATFORM_LABELS[platform]}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="主页链接 / 分享文本">
-            <Textarea
-              value={form.url}
-              onChange={(event) => setForm((prev) => ({ ...prev, url: event.target.value }))}
-              placeholder="https://www.xiaohongshu.com/user/profile/…"
-            />
-          </Field>
-          <Field label="或平台账号 ID">
-            <Input
-              value={form.id}
-              onChange={(event) => setForm((prev) => ({ ...prev, id: event.target.value }))}
-              placeholder="小红书 user_id / 抖音 sec_uid"
-            />
-          </Field>
-          <Field label="标签" hint="同量级、同赛道、头部参考…">
-            <Input
-              value={form.tags}
-              onChange={(event) => setForm((prev) => ({ ...prev, tags: event.target.value }))}
-              placeholder="同量级、同赛道"
-            />
-          </Field>
-          <Field label="备注">
-            <Input
-              value={form.note}
-              onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
-              placeholder="为什么关注这个账号"
-            />
-          </Field>
-          <label className="row" style={{ fontSize: 12.5, color: "var(--t2)", marginBottom: 12 }}>
+              <Input
+                maxLength={200}
+                value={form.id}
+                onChange={(e) => setForm({ ...form, id: e.target.value })}
+                placeholder="user_id / sec_uid"
+              />
+            </Field>
+          </>
+        )}
+        <Field label="标签">
+          <Input
+            value={form.tags}
+            onChange={(e) => setForm({ ...form, tags: e.target.value })}
+            placeholder="同赛道、同量级、头部参考"
+          />
+        </Field>
+        <Field label="关注原因">
+          <Textarea
+            rows={3}
+            maxLength={500}
+            value={form.note}
+            onChange={(e) => setForm({ ...form, note: e.target.value })}
+            placeholder="值得关注的内容形式、选题或表达方式"
+          />
+        </Field>
+        {!item ? (
+          <label className="ui-checkbox-label">
             <input
               type="checkbox"
               checked={form.sync}
-              onChange={(event) => setForm((prev) => ({ ...prev, sync: event.target.checked }))}
+              onChange={(e) => setForm({ ...form, sync: e.target.checked })}
             />
-            添加后立即同步最近作品
+            添加后同步账号资料与最近作品
           </label>
+        ) : null}
+        <div className="ui-form-footer">
+          <Button disabled={busy} onClick={onClose}>
+            取消
+          </Button>
           <Button
             variant="primary"
-            onClick={() => void add()}
-            disabled={adding || (!form.url.trim() && !form.id.trim())}
-            style={{ width: "100%" }}
+            type="submit"
+            disabled={busy || (!item && !form.url.trim() && !form.id.trim())}
           >
-            {adding ? "解析并同步中…" : "添加对标账号"}
+            {busy ? "处理中…" : item ? "保存修改" : "添加账号"}
           </Button>
-          <div className="hint" style={{ marginTop: 8 }}>
-            添加会调用 DataXAPI（约 $0.002–0.04/次），全部调用和响应都会存档。
-          </div>
-        </Card>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+export function BenchmarksPage({
+  health: _health,
+  onNavigate: _onNavigate,
+}: {
+  health: Health | null;
+  onNavigate: (page: Page) => void;
+}) {
+  const { current } = usePersona();
+  const [items, setItems] = useState<BenchmarkWithAuthor[]>([]),
+    [posts, setPosts] = useState<Post[]>([]),
+    [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState(""),
+    [platform, setPlatform] = useState(""),
+    [sort, setSort] = useState("followers");
+  const [editing, setEditing] = useState<
+      BenchmarkWithAuthor | null | undefined
+    >(undefined),
+    [removing, setRemoving] = useState<BenchmarkWithAuthor | null>(null),
+    [detail, setDetail] = useState<BenchmarkDetailData | null>(null),
+    [opening, setOpening] = useState<number | null>(null);
+  const [source, setSource] = useState<Post | null>(null),
+    [saved, setSaved] = useState(new Set<string>()),
+    [busy, setBusy] = useState<number | string | null>(null),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const load = useCallback(async () => {
+    if (!current) return;
+    const [accounts, content, library] = await Promise.all([
+      api.benchmarks(current.id),
+      api.posts(current.id, { limit: 500 }),
+      api.library(current.id),
+    ]);
+    setItems(accounts.items);
+    setPosts(content.items);
+    setSaved(
+      new Set(
+        library.items
+          .filter((item) => item.postId)
+          .map((item) => item.platform + ":" + item.postId),
+      ),
+    );
+  }, [current?.id]);
+  useEffect(() => {
+    void load()
+      .catch((reason: Error) => setError(reason.message))
+      .finally(() => setLoading(false));
+  }, [load]);
+  const filtered = useMemo(
+    () =>
+      items
+        .filter(
+          (item) =>
+            (!platform || item.platform === platform) &&
+            [item.name, item.note, ...item.tags]
+              .join(" ")
+              .toLowerCase()
+              .includes(query.toLowerCase()),
+        )
+        .sort((a, b) =>
+          sort === "followers"
+            ? (b.followers ?? 0) - (a.followers ?? 0)
+            : b.postCount - a.postCount,
+        ),
+    [items, platform, query, sort],
+  );
+  const open = async (item: BenchmarkWithAuthor) => {
+    if (!current) return;
+    setOpening(item.id);
+    setError("");
+    try {
+      setDetail(await api.benchmarkDetail(current.id, item.id));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setOpening(null);
+    }
+  };
+  const sync = async (id?: number) => {
+    if (!current) return;
+    setBusy(id ?? "all");
+    setError("");
+    try {
+      if (id) await api.syncBenchmark(id);
+      else {
+        const result = await api.refreshBenchmarks(current.id);
+        const failed = result.results.filter((row) => !row.ok).length;
+        if (failed) setError(failed + " 个账号同步失败，可逐个重试");
+      }
+      await load();
+      if (detail && (!id || detail.benchmark.id === id))
+        setDetail(await api.benchmarkDetail(current.id, detail.benchmark.id));
+      setNotice("账号数据已更新");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const toggle = async (item: BenchmarkWithAuthor) => {
+    if (!current) return;
+    try {
+      await api.updateBenchmark(current.id, item.id, { active: !item.active });
+      await load();
+      setNotice(item.active ? "已暂停后续批量同步" : "已恢复跟踪");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+  const remove = async () => {
+    if (!removing) return;
+    setBusy(removing.id);
+    try {
+      await api.removeBenchmark(removing.id);
+      setRemoving(null);
+      await load();
+      setNotice("已移除对标关系，已收藏内容仍保留");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const save = async (post: Post) => {
+    if (!current) return;
+    setBusy(post.postId);
+    try {
+      await api.saveLibrary({
+        personaId: current.id,
+        title: post.title,
+        platform: post.platform,
+        postId: post.postId,
+      });
+      setSaved((prev) => new Set([...prev, post.platform + ":" + post.postId]));
+      setNotice("已加入内容库");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const actions = (item: BenchmarkWithAuthor) => [
+    {
+      label: "编辑资料",
+      icon: <PencilSimpleIcon size={16} />,
+      action: () => setEditing(item),
+    },
+    {
+      label: item.active ? "暂停跟踪" : "恢复跟踪",
+      icon: item.active ? <PauseIcon size={16} /> : <PlayIcon size={16} />,
+      action: () => void toggle(item),
+    },
+    {
+      label: "打开主页",
+      icon: <ArrowSquareOutIcon size={16} />,
+      action: () => openExternal(item.url),
+      disabled: !item.url,
+    },
+    {
+      label: "移除账号",
+      icon: <TrashIcon size={16} />,
+      action: () => setRemoving(item),
+      danger: true,
+    },
+  ];
+  return (
+    <div className="workspace">
+      <Notice message={error} error onClose={() => setError("")} />
+      <Notice message={notice} onClose={() => setNotice("")} />
+      <MetricStrip
+        items={[
+          {
+            label: "跟踪账号",
+            value: items.filter((item) => item.active).length,
+            note: "当前画像",
+          },
+          { label: "已采集作品", value: posts.length },
+          {
+            label: "覆盖平台",
+            value: new Set(items.map((item) => item.platform)).size,
+          },
+          { label: "收藏内容", value: saved.size },
+        ]}
+      />
+      <div className="workspace-toolbar">
+        <div className="workspace-filters">
+          <SearchBox
+            value={query}
+            onChange={setQuery}
+            placeholder="搜索账号、标签或备注"
+          />
+          <Select
+            aria-label="账号平台"
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value)}
+          >
+            <option value="">全部平台</option>
+            {[...new Set(items.map((item) => item.platform))].map((id) => (
+              <option key={id} value={id}>
+                {PLATFORM_LABELS[id]}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="账号排序"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            <option value="followers">粉丝最多</option>
+            <option value="posts">作品最多</option>
+          </Select>
+        </div>
+        <div className="ui-actions">
+          <IconButton
+            label="同步全部账号"
+            disabled={busy !== null || !items.length}
+            onClick={() => void sync()}
+          >
+            <ArrowsClockwiseIcon
+              size={18}
+              className={busy === "all" ? "is-spinning" : ""}
+            />
+          </IconButton>
+          <Button
+            variant="primary"
+            onClick={() => setEditing(null)}
+            disabled={!current}
+          >
+            <PlusIcon size={16} />
+            添加账号
+          </Button>
+        </div>
       </div>
-    </>
+      {loading ? (
+        <div className="ui-table-loading" role="status">
+          加载对标账号…
+        </div>
+      ) : !filtered.length ? (
+        <EmptyState
+          title={query ? "没有找到匹配账号" : "开始关注值得参考的创作者"}
+          description="添加账号后，在这里浏览作品、观察数据并收藏内容。"
+          action={
+            <Button onClick={() => setEditing(null)}>添加第一个账号</Button>
+          }
+        />
+      ) : (
+        <div className="benchmark-list">
+          {filtered.map((item) => {
+            const content = posts.filter(
+              (post) =>
+                post.platform === item.platform &&
+                post.authorId === item.authorId,
+            );
+            const average = content.length
+              ? content.reduce(
+                  (total, post) => total + (post.metrics.likes ?? 0),
+                  0,
+                ) / content.length
+              : null;
+            return (
+              <article className="benchmark-card" key={item.id}>
+                <div className="benchmark-card-head">
+                  <button
+                    className={"account-avatar tone-" + (item.id % 4)}
+                    onClick={() => void open(item)}
+                    aria-label={"查看账号：" + item.name}
+                  >
+                    {item.name.slice(0, 1)}
+                  </button>
+                  <div className="benchmark-card-identity">
+                    <button
+                      className="account-name"
+                      onClick={() => void open(item)}
+                    >
+                      {item.name || item.authorId}
+                    </button>
+                    <div className="ui-platform-label">
+                      <PlatformLogo platform={item.platform} />
+                      {PLATFORM_LABELS[item.platform]}
+                      <span
+                        className={
+                          "tracking-status " + (item.active ? "" : "paused")
+                        }
+                      >
+                        {item.active ? "跟踪中" : "已暂停"}
+                      </span>
+                    </div>
+                  </div>
+                  <IconButton
+                    label={"同步：" + item.name}
+                    disabled={busy !== null}
+                    onClick={() => void sync(item.id)}
+                  >
+                    <ArrowsClockwiseIcon
+                      size={17}
+                      className={busy === item.id ? "is-spinning" : ""}
+                    />
+                  </IconButton>
+                  <ActionMenu
+                    label={"更多：" + item.name}
+                    items={actions(item)}
+                  />
+                </div>
+                <div className="account-metrics">
+                  <div>
+                    <strong>
+                      {formatNumber(item.followers ?? item.authorFollowers)}
+                    </strong>
+                    <span>粉丝</span>
+                  </div>
+                  <div>
+                    <strong>{item.postCount}</strong>
+                    <span>已采集作品</span>
+                  </div>
+                  <div>
+                    <strong>{formatNumber(average)}</strong>
+                    <span>平均点赞</span>
+                  </div>
+                </div>
+                <div className="account-note">
+                  {item.note || "尚未添加关注原因"}
+                </div>
+                <div className="ui-tags">
+                  {item.tags.map((tag) => (
+                    <span key={tag}>{tag}</span>
+                  ))}
+                </div>
+                <footer>
+                  <span>
+                    同步于 {formatDate(item.lastPostsAt ?? item.lastProfileAt)}
+                  </span>
+                  <button
+                    className="ui-text-button"
+                    disabled={opening === item.id}
+                    onClick={() => void open(item)}
+                  >
+                    {opening === item.id ? "加载中" : "查看作品"}
+                    <ArrowRightIcon size={15} />
+                  </button>
+                </footer>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      <div className="workspace-endnote">
+        {filtered.length} 个账号 · 最近作品与指标来自已采集数据
+      </div>
+      {editing !== undefined ? (
+        <BenchmarkForm
+          item={editing ?? undefined}
+          onClose={() => setEditing(undefined)}
+          onSaved={(message) => {
+            setEditing(undefined);
+            void load();
+            if (detail)
+              void api
+                .benchmarkDetail(current!.id, detail.benchmark.id)
+                .then(setDetail);
+            setNotice(message || "账号已保存");
+          }}
+        />
+      ) : null}
+      {removing ? (
+        <Panel
+          title="移除对标账号"
+          description={removing.name}
+          onClose={() => setRemoving(null)}
+        >
+          <p className="ui-body-copy">
+            将移除当前画像与这个账号的对标关系，内容库中的收藏会保留。
+          </p>
+          <div className="ui-form-footer">
+            <Button onClick={() => setRemoving(null)}>取消</Button>
+            <Button
+              variant="danger"
+              disabled={busy !== null}
+              onClick={() => void remove()}
+            >
+              移除账号
+            </Button>
+          </div>
+        </Panel>
+      ) : null}
+      {detail ? (
+        <Panel
+          title={detail.benchmark.name}
+          description={
+            PLATFORM_LABELS[detail.benchmark.platform] + " · 已采集作品"
+          }
+          drawer
+          wide
+          onClose={() => setDetail(null)}
+        >
+          <MetricStrip
+            items={[
+              {
+                label: "粉丝",
+                value: formatNumber(detail.benchmark.followers),
+              },
+              { label: "作品", value: detail.stats.totalPosts },
+              {
+                label: "互动中位数",
+                value: formatNumber(detail.stats.baseline),
+              },
+              { label: "高于基线 2 倍", value: detail.stats.outliers },
+            ]}
+          />
+          <div className="account-detail-note">{detail.benchmark.note}</div>
+          <div className="ui-section-title">
+            <h3>最近作品</h3>
+            <Button
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => void sync(detail.benchmark.id)}
+            >
+              <ArrowsClockwiseIcon size={15} />
+              同步作品
+            </Button>
+          </div>
+          {detail.posts.length ? (
+            <div className="content-grid account-post-grid">
+              {detail.posts.map((post) => (
+                <ContentTile
+                  key={post.postId}
+                  post={post}
+                  saved={saved.has(post.platform + ":" + post.postId)}
+                  busy={busy === post.postId}
+                  onOpen={() => setSource(post)}
+                  onSave={() => void save(post)}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="暂未采集到作品"
+              description="同步账号作品后将在这里展示。"
+            />
+          )}
+        </Panel>
+      ) : null}
+      {source ? (
+        <ContentDetail
+          post={source}
+          onClose={() => setSource(null)}
+          onSaved={() => void load()}
+        />
+      ) : null}
+    </div>
   );
 }

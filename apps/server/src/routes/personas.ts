@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ownAccountInputSchema, personaInputSchema, personaUpdateSchema } from "@maitian/shared";
+import {
+  ownAccountInputSchema,
+  personaInputSchema,
+  personaUpdateSchema,
+} from "@maitian/shared";
 import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
 
@@ -14,7 +18,10 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-export function registerPersonaRoutes(app: FastifyInstance, ctx: AppContext): void {
+export function registerPersonaRoutes(
+  app: FastifyInstance,
+  ctx: AppContext,
+): void {
   app.get("/api/personas", async (request) => {
     const query = request.query as { includeArchived?: string };
     return { items: ctx.core.personas.list(query.includeArchived === "1") };
@@ -74,12 +81,33 @@ export function registerPersonaRoutes(app: FastifyInstance, ctx: AppContext): vo
     return reply.status(204).send();
   });
 
+  app.patch("/api/accounts/:id", async (request) => {
+    const { id } = parse(idParams, request.params);
+    const body = z
+      .object({
+        personaId: z.string().min(1),
+        displayName: z.string().trim().max(80).optional(),
+        uid: z.string().trim().max(120).optional(),
+        chromePort: z.number().int().min(1024).max(65535).nullable().optional(),
+        chromeProfile: z.string().trim().max(500).nullable().optional(),
+        enabled: z.boolean().optional(),
+      })
+      .parse(request.body);
+    const account = ctx.core.repositories.accounts.get(id);
+    if (!account || account.personaId !== body.personaId)
+      throw new HttpError(404, "账号不存在或不属于当前画像");
+    const { personaId: _personaId, ...patch } = body;
+    return ctx.core.repositories.accounts.update(id, patch);
+  });
+
   app.get("/api/personas/:id/posts", async (request) => {
     const { id } = parse(idParams, request.params);
     if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
     const query = request.query as { limit?: string; platform?: string };
     const limit = Math.min(Math.max(Number(query.limit ?? 100), 1), 500);
-    const platform = query.platform as Parameters<typeof ctx.core.posts.listByPersona>[2];
+    const platform = query.platform as Parameters<
+      typeof ctx.core.posts.listByPersona
+    >[2];
     return { items: ctx.core.posts.listByPersona(id, limit, platform) };
   });
 }
