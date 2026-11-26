@@ -1,43 +1,66 @@
-import type {
-  ButtonHTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useId,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { XIcon } from "@phosphor-icons/react";
+import { cn } from "@/lib/utils";
+import { Button as ShadcnButton } from "./ui/button";
+import {
+  Card as ShadcnCard,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "./ui/card";
+import { Badge as ShadcnBadge } from "./ui/badge";
+import { Input as ShadcnInput } from "./ui/input";
+import { Textarea as ShadcnTextarea } from "./ui/textarea";
+import { NativeSelect } from "./ui/native-select";
+import { Field as ShadcnField, FieldLabel, FieldDescription } from "./ui/field";
+import { Panel } from "./WorkspaceUi";
 
 export function Button({
   variant = "default",
   size = "md",
-  className = "",
+  className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "default" | "primary" | "ghost" | "danger";
   size?: "md" | "sm";
 }) {
-  const variantClass =
-    variant === "primary"
-      ? "btn-primary"
-      : variant === "ghost"
-        ? "btn-ghost"
-        : variant === "danger"
-          ? "btn-danger"
-          : "";
+  const variants = {
+    default: "secondary",
+    primary: "default",
+    ghost: "ghost",
+    danger: "destructive",
+  } as const;
   return (
-    <button
-      className={`btn ${variantClass} ${size === "sm" ? "btn-sm" : ""} ${className}`}
+    <ShadcnButton
+      variant={variants[variant]}
+      size={size === "md" ? "default" : "sm"}
+      className={cn(
+        "btn",
+        variant === "primary" && "btn-primary",
+        variant === "ghost" && "btn-ghost",
+        variant === "danger" && "btn-danger",
+        size === "sm" && "btn-sm",
+        className,
+      )}
       {...props}
     />
   );
 }
-
 export function Card({
   title,
   note,
   children,
-  className = "",
+  className,
 }: {
   title?: string;
   note?: string;
@@ -45,18 +68,17 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={`card ${className}`}>
+    <ShadcnCard className={cn("card", className)}>
       {title ? (
-        <div className="card-title">
-          <h3>{title}</h3>
-          {note ? <span className="note">{note}</span> : null}
-        </div>
+        <CardHeader>
+          <CardTitle>{title}</CardTitle>
+          {note ? <CardDescription>{note}</CardDescription> : null}
+        </CardHeader>
       ) : null}
-      {children}
-    </section>
+      <CardContent>{children}</CardContent>
+    </ShadcnCard>
   );
 }
-
 export function Badge({
   children,
   tone = "default",
@@ -64,10 +86,15 @@ export function Badge({
   children: ReactNode;
   tone?: "default" | "good" | "warn" | "crit" | "info";
 }) {
-  const cls = tone === "default" ? "" : `badge-${tone}`;
-  return <span className={`badge ${cls}`}>{children}</span>;
+  return (
+    <ShadcnBadge
+      variant="secondary"
+      className={cn("badge", tone !== "default" && "badge-" + tone)}
+    >
+      {children}
+    </ShadcnBadge>
+  );
 }
-
 export function Stat({
   value,
   label,
@@ -85,11 +112,9 @@ export function Stat({
     </div>
   );
 }
-
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
-
 export function Field({
   label,
   hint,
@@ -99,27 +124,56 @@ export function Field({
   hint?: string;
   children: ReactNode;
 }) {
+  const generatedId = useId();
+  const child = Children.only(children);
+  const control = isValidElement<{ id?: string; "aria-describedby"?: string }>(
+    child,
+  )
+    ? child
+    : null;
+  const id = control?.props.id ?? generatedId;
+  const hintId = id + "-hint";
   return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      {children}
-      {hint ? <span className="hint">{hint}</span> : null}
-    </label>
+    <ShadcnField className="field">
+      <FieldLabel className="field-label" htmlFor={id}>
+        {label}
+      </FieldLabel>
+      {control
+        ? cloneElement(control, {
+            id,
+            "aria-describedby":
+              [control.props["aria-describedby"], hint ? hintId : undefined]
+                .filter(Boolean)
+                .join(" ") || undefined,
+          })
+        : children}
+      {hint ? (
+        <FieldDescription id={hintId} className="hint">
+          {hint}
+        </FieldDescription>
+      ) : null}
+    </ShadcnField>
   );
 }
-
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className="input" {...props} />;
+export function Input({
+  className,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement>) {
+  return <ShadcnInput className={cn("input", className)} {...props} />;
 }
-
-export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className="textarea" {...props} />;
+export function Textarea({
+  className,
+  ...props
+}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <ShadcnTextarea className={cn("textarea", className)} {...props} />;
 }
-
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select className="select" {...props} />;
+export function Select({
+  className,
+  size: _size,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <NativeSelect className={cn("select", className)} {...props} />;
 }
-
 export function Modal({
   title,
   subtitle,
@@ -132,32 +186,9 @@ export function Modal({
   onClose: () => void;
 }) {
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay className="modal-overlay" />
-        <Dialog.Content className="modal">
-          <Dialog.Title>{title}</Dialog.Title>
-          {subtitle ? (
-            <Dialog.Description className="modal-sub">
-              {subtitle}
-            </Dialog.Description>
-          ) : (
-            <Dialog.Description className="sr-only">
-              填写{title}信息
-            </Dialog.Description>
-          )}
-          <Dialog.Close className="modal-close btn btn-ghost" aria-label="关闭">
-            <XIcon size={18} />
-          </Dialog.Close>
-          {children}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Panel title={title} description={subtitle} onClose={onClose} wide>
+      {children}
+    </Panel>
   );
 }
 

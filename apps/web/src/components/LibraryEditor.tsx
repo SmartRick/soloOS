@@ -3,6 +3,7 @@ import type { LibraryItem } from "@maitian/shared";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
 import { Button, Field, Input, Select, Textarea, PLATFORM_LABELS } from "./ui";
+import { FieldGroup } from "./ui/field";
 import { Panel, Notice } from "./WorkspaceUi";
 
 export const LIBRARY_STAGES = [
@@ -90,86 +91,88 @@ export function LibraryEditor({
           void submit();
         }}
       >
-        <Notice message={error} error />
-        <Field label="标题">
-          <Input
-            autoFocus
-            required
-            maxLength={200}
-            placeholder="记录一个值得继续创作的想法"
-            value={form.title}
-            onChange={(event) => set("title", event.target.value)}
-          />
-        </Field>
-        <div className="ui-form-grid">
-          <Field label="创作进度">
-            <Select
-              value={form.status}
-              onChange={(event) => set("status", event.target.value)}
-            >
-              {LIBRARY_STAGES.map((stage) => (
-                <option key={stage.id} value={stage.id}>
-                  {stage.label}
-                </option>
-              ))}
-              {form.status === "archived" ? (
-                <option value="archived">已归档</option>
-              ) : null}
-            </Select>
+        <FieldGroup>
+          <Notice message={error} error />
+          <Field label="标题">
+            <Input
+              autoFocus
+              required
+              maxLength={200}
+              placeholder="记录一个值得继续创作的想法"
+              value={form.title}
+              onChange={(event) => set("title", event.target.value)}
+            />
           </Field>
-          <Field label={item?.postId ? "来源平台" : "目标平台"}>
-            <Select
-              disabled={!!item?.postId}
-              value={form.platform}
-              onChange={(event) => set("platform", event.target.value)}
-            >
-              <option value="">暂不指定</option>
-              {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </Select>
+          <div className="ui-form-grid">
+            <Field label="创作进度">
+              <Select
+                value={form.status}
+                onChange={(event) => set("status", event.target.value)}
+              >
+                {LIBRARY_STAGES.map((stage) => (
+                  <option key={stage.id} value={stage.id}>
+                    {stage.label}
+                  </option>
+                ))}
+                {form.status === "archived" ? (
+                  <option value="archived">已归档</option>
+                ) : null}
+              </Select>
+            </Field>
+            <Field label={item?.postId ? "来源平台" : "目标平台"}>
+              <Select
+                disabled={!!item?.postId}
+                value={form.platform}
+                onChange={(event) => set("platform", event.target.value)}
+              >
+                <option value="">暂不指定</option>
+                {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <Field label="创作角度">
+            <Textarea
+              rows={2}
+              maxLength={1000}
+              value={form.angle}
+              onChange={(event) => set("angle", event.target.value)}
+              placeholder="准备回应什么问题？加入什么自己的经历或观点？"
+            />
           </Field>
-        </div>
-        <Field label="创作角度">
-          <Textarea
-            rows={2}
-            maxLength={1000}
-            value={form.angle}
-            onChange={(event) => set("angle", event.target.value)}
-            placeholder="准备回应什么问题？加入什么自己的经历或观点？"
-          />
-        </Field>
-        <Field label="备注与草稿">
-          <Textarea
-            className="textarea draft-textarea"
-            rows={8}
-            maxLength={30000}
-            value={form.notes}
-            onChange={(event) => set("notes", event.target.value)}
-            placeholder="素材、参考、脚本提纲，都可以先记在这里。"
-          />
-        </Field>
-        <Field label="标签" hint="用逗号或顿号分隔">
-          <Input
-            value={form.tags}
-            onChange={(event) => set("tags", event.target.value)}
-            placeholder="案例、口播、待补素材"
-          />
-        </Field>
-        <div className="ui-form-footer">
-          <Button disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={busy || !form.title.trim()}
-          >
-            {busy ? "保存中…" : "保存内容"}
-          </Button>
-        </div>
+          <Field label="备注与草稿">
+            <Textarea
+              className="textarea draft-textarea"
+              rows={8}
+              maxLength={30000}
+              value={form.notes}
+              onChange={(event) => set("notes", event.target.value)}
+              placeholder="素材、参考、脚本提纲，都可以先记在这里。"
+            />
+          </Field>
+          <Field label="标签" hint="用逗号或顿号分隔">
+            <Input
+              value={form.tags}
+              onChange={(event) => set("tags", event.target.value)}
+              placeholder="案例、口播、待补素材"
+            />
+          </Field>
+          <div className="ui-form-footer">
+            <Button disabled={busy} onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={busy || !form.title.trim()}
+            >
+              {busy ? "保存中…" : "保存内容"}
+            </Button>
+          </div>
+        </FieldGroup>
       </form>
     </Panel>
   );

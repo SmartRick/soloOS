@@ -1,0 +1,107 @@
+/* shadcn/ui uses the existing Maitian tokens. Preflight is intentionally omitted. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source("../");
+@import "tw-animate-css";
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--t1);
+  --color-card: var(--card);
+  --color-card-foreground: var(--t1);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--t1);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--card);
+  --color-secondary: var(--bg);
+  --color-secondary-foreground: var(--t1);
+  --color-muted: var(--bg);
+  --color-muted-foreground: var(--t2);
+  --color-accent: var(--accent-soft);
+  --color-accent-foreground: var(--t1);
+  --color-destructive: var(--crit);
+  --color-destructive-foreground: var(--card);
+  --color-border: var(--line);
+  --color-input: var(--line2);
+  --color-ring: var(--accent);
+  --color-success: var(--good);
+  --color-success-soft: var(--good-bg);
+  --color-warning: var(--warn);
+  --color-warning-soft: var(--warn-bg);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: var(--r);
+  --radius-xl: 24px;
+  --shadow-sm: var(--shadow);
+  --shadow-md: var(--shadow-h);
+}
+
+@layer base {
+  [data-slot] {
+    border: 0 solid var(--line);
+    box-sizing: border-box;
+  }
+  [data-slot="button"],
+  [data-slot="toggle-group-item"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="native-select"] {
+    font-family: inherit;
+  }
+  [data-slot="dialog-title"],
+  [data-slot="dialog-description"],
+  [data-slot="card-title"],
+  [data-slot="card-description"] {
+    margin: 0;
+  }
+  [data-slot] svg {
+    flex-shrink: 0;
+    vertical-align: middle;
+  }
+}
+
+[data-slot="card"] {
+  border: 0;
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+[data-slot="button"] {
+  border-radius: 999px;
+}
+[data-slot="dialog-content"] {
+  border: 0;
+  border-radius: 24px;
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.18),
+    var(--shadow);
+}
+[data-slot="dialog-overlay"] {
+  background: rgba(29, 29, 31, 0.28);
+  backdrop-filter: blur(6px);
+}
+[data-slot="field-group"] {
+  gap: 16px;
+}
+[data-slot="dropdown-menu-content"] {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--shadow-h);
+}
+[data-slot="dialog-close"] {
+  border: 0;
+  background: var(--bg);
+  border-radius: 50%;
+  color: var(--t2);
+}
+[data-slot="input"],
+[data-slot="textarea"],
+[data-slot="native-select"] {
+  border-radius: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="dialog-overlay"],
+  [data-slot="dialog-content"],
+  [data-slot="dropdown-menu-content"] {
+    animation: none;
+  }
+}

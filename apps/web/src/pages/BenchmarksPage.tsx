@@ -38,6 +38,13 @@ import {
   SearchBox,
   openExternal,
 } from "../components/WorkspaceUi";
+import {
+  Card,
+  CardHeader,
+  CardContent,
+  CardFooter,
+} from "../components/ui/card";
+import { FieldGroup } from "../components/ui/field";
 import { ContentTile } from "../components/ContentTile";
 import { ContentDetail } from "../components/ContentDetail";
 import { PlatformLogo } from "../components/PlatformLogo";
@@ -117,94 +124,96 @@ function BenchmarkForm({
           void submit();
         }}
       >
-        <Notice message={error} error />
-        {item ? (
-          <Field label="账号名称">
+        <FieldGroup>
+          <Notice message={error} error />
+          {item ? (
+            <Field label="账号名称">
+              <Input
+                required
+                maxLength={80}
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </Field>
+          ) : (
+            <>
+              <Field label="平台">
+                <Select
+                  value={form.platform}
+                  onChange={(e) =>
+                    setForm({ ...form, platform: e.target.value as Platform })
+                  }
+                >
+                  <option value="">从链接自动识别</option>
+                  {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="主页链接 / 分享文本">
+                <Textarea
+                  autoFocus
+                  rows={3}
+                  maxLength={2000}
+                  value={form.url}
+                  onChange={(e) => setForm({ ...form, url: e.target.value })}
+                  placeholder="粘贴小红书、抖音等平台的主页链接"
+                />
+              </Field>
+              <Field
+                label="平台账号 ID"
+                hint="填写链接或账号 ID 中的任意一项即可"
+              >
+                <Input
+                  maxLength={200}
+                  value={form.id}
+                  onChange={(e) => setForm({ ...form, id: e.target.value })}
+                  placeholder="user_id / sec_uid"
+                />
+              </Field>
+            </>
+          )}
+          <Field label="标签">
             <Input
-              required
-              maxLength={80}
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              value={form.tags}
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
+              placeholder="同赛道、同量级、头部参考"
             />
           </Field>
-        ) : (
-          <>
-            <Field label="平台">
-              <Select
-                value={form.platform}
-                onChange={(e) =>
-                  setForm({ ...form, platform: e.target.value as Platform })
-                }
-              >
-                <option value="">从链接自动识别</option>
-                {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="主页链接 / 分享文本">
-              <Textarea
-                autoFocus
-                rows={3}
-                maxLength={2000}
-                value={form.url}
-                onChange={(e) => setForm({ ...form, url: e.target.value })}
-                placeholder="粘贴小红书、抖音等平台的主页链接"
-              />
-            </Field>
-            <Field
-              label="平台账号 ID"
-              hint="填写链接或账号 ID 中的任意一项即可"
-            >
-              <Input
-                maxLength={200}
-                value={form.id}
-                onChange={(e) => setForm({ ...form, id: e.target.value })}
-                placeholder="user_id / sec_uid"
-              />
-            </Field>
-          </>
-        )}
-        <Field label="标签">
-          <Input
-            value={form.tags}
-            onChange={(e) => setForm({ ...form, tags: e.target.value })}
-            placeholder="同赛道、同量级、头部参考"
-          />
-        </Field>
-        <Field label="关注原因">
-          <Textarea
-            rows={3}
-            maxLength={500}
-            value={form.note}
-            onChange={(e) => setForm({ ...form, note: e.target.value })}
-            placeholder="值得关注的内容形式、选题或表达方式"
-          />
-        </Field>
-        {!item ? (
-          <label className="ui-checkbox-label">
-            <input
-              type="checkbox"
-              checked={form.sync}
-              onChange={(e) => setForm({ ...form, sync: e.target.checked })}
+          <Field label="关注原因">
+            <Textarea
+              rows={3}
+              maxLength={500}
+              value={form.note}
+              onChange={(e) => setForm({ ...form, note: e.target.value })}
+              placeholder="值得关注的内容形式、选题或表达方式"
             />
-            添加后同步账号资料与最近作品
-          </label>
-        ) : null}
-        <div className="ui-form-footer">
-          <Button disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={busy || (!item && !form.url.trim() && !form.id.trim())}
-          >
-            {busy ? "处理中…" : item ? "保存修改" : "添加账号"}
-          </Button>
-        </div>
+          </Field>
+          {!item ? (
+            <label className="ui-checkbox-label">
+              <input
+                type="checkbox"
+                checked={form.sync}
+                onChange={(e) => setForm({ ...form, sync: e.target.checked })}
+              />
+              添加后同步账号资料与最近作品
+            </label>
+          ) : null}
+          <div className="ui-form-footer">
+            <Button disabled={busy} onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={busy || (!item && !form.url.trim() && !form.id.trim())}
+            >
+              {busy ? "处理中…" : item ? "保存修改" : "添加账号"}
+            </Button>
+          </div>
+        </FieldGroup>
       </form>
     </Panel>
   );
@@ -468,8 +477,8 @@ export function BenchmarksPage({
                 ) / content.length
               : null;
             return (
-              <article className="benchmark-card" key={item.id}>
-                <div className="benchmark-card-head">
+              <Card className="benchmark-card" key={item.id}>
+                <CardHeader className="benchmark-card-head">
                   <button
                     className={"account-avatar tone-" + (item.id % 4)}
                     onClick={() => void open(item)}
@@ -510,32 +519,34 @@ export function BenchmarksPage({
                     label={"更多：" + item.name}
                     items={actions(item)}
                   />
-                </div>
-                <div className="account-metrics">
-                  <div>
-                    <strong>
-                      {formatNumber(item.followers ?? item.authorFollowers)}
-                    </strong>
-                    <span>粉丝</span>
+                </CardHeader>
+                <CardContent className="benchmark-card-body">
+                  <div className="account-metrics">
+                    <div>
+                      <strong>
+                        {formatNumber(item.followers ?? item.authorFollowers)}
+                      </strong>
+                      <span>粉丝</span>
+                    </div>
+                    <div>
+                      <strong>{item.postCount}</strong>
+                      <span>已采集作品</span>
+                    </div>
+                    <div>
+                      <strong>{formatNumber(average)}</strong>
+                      <span>平均点赞</span>
+                    </div>
                   </div>
-                  <div>
-                    <strong>{item.postCount}</strong>
-                    <span>已采集作品</span>
+                  <div className="account-note">
+                    {item.note || "尚未添加关注原因"}
                   </div>
-                  <div>
-                    <strong>{formatNumber(average)}</strong>
-                    <span>平均点赞</span>
+                  <div className="ui-tags">
+                    {item.tags.map((tag) => (
+                      <span key={tag}>{tag}</span>
+                    ))}
                   </div>
-                </div>
-                <div className="account-note">
-                  {item.note || "尚未添加关注原因"}
-                </div>
-                <div className="ui-tags">
-                  {item.tags.map((tag) => (
-                    <span key={tag}>{tag}</span>
-                  ))}
-                </div>
-                <footer>
+                </CardContent>
+                <CardFooter className="benchmark-card-footer">
                   <span>
                     同步于 {formatDate(item.lastPostsAt ?? item.lastProfileAt)}
                   </span>
@@ -547,8 +558,8 @@ export function BenchmarksPage({
                     {opening === item.id ? "加载中" : "查看作品"}
                     <ArrowRightIcon size={15} />
                   </button>
-                </footer>
-              </article>
+                </CardFooter>
+              </Card>
             );
           })}
         </div>
@@ -598,7 +609,6 @@ export function BenchmarksPage({
           description={
             PLATFORM_LABELS[detail.benchmark.platform] + " · 已采集作品"
           }
-          drawer
           wide
           onClose={() => setDetail(null)}
         >

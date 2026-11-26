@@ -89,7 +89,6 @@ export function ContentDetail({
   return (
     <Panel
       title="内容详情"
-      drawer
       wide
       description={`${PLATFORM_LABELS[post.platform]} · ${post.authorName}`}
       onClose={onClose}

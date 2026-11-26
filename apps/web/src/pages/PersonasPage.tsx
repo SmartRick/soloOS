@@ -27,6 +27,8 @@ import {
   Notice,
   Panel,
 } from "../components/WorkspaceUi";
+import { Card } from "../components/ui/card";
+import { FieldGroup } from "../components/ui/field";
 import { PlatformLogo } from "../components/PlatformLogo";
 
 function AccountEditor({
@@ -90,82 +92,88 @@ function AccountEditor({
           void submit();
         }}
       >
-        <Notice message={error} error />
-        <Field label="平台">
-          <Select
-            disabled={!!account}
-            value={form.platform}
-            onChange={(e) =>
-              setForm({ ...form, platform: e.target.value as Platform })
-            }
-          >
-            {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="账号名称">
-          <Input
-            required
-            maxLength={80}
-            autoFocus
-            value={form.displayName}
-            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-            placeholder="用于区分不同平台账号"
-          />
-        </Field>
-        <Field label="平台 UID">
-          <Input
-            maxLength={120}
-            value={form.uid}
-            onChange={(e) => setForm({ ...form, uid: e.target.value })}
-            placeholder="平台账号的唯一 ID"
-          />
-        </Field>
-        <details className="ui-advanced">
-          <summary>高级连接设置</summary>
-          <Field label="独立登录目录">
-            <Input
-              value={form.chromeProfile}
+        <FieldGroup>
+          <Notice message={error} error />
+          <Field label="平台">
+            <Select
+              disabled={!!account}
+              value={form.platform}
               onChange={(e) =>
-                setForm({ ...form, chromeProfile: e.target.value })
+                setForm({ ...form, platform: e.target.value as Platform })
               }
-              placeholder="独立 Chrome 用户目录"
-            />
+            >
+              {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </Select>
           </Field>
-          <Field label="连接端口">
+          <Field label="账号名称">
             <Input
-              type="number"
-              min={1024}
-              max={65535}
-              value={form.chromePort}
-              onChange={(e) => setForm({ ...form, chromePort: e.target.value })}
-              placeholder="9333"
+              required
+              maxLength={80}
+              autoFocus
+              value={form.displayName}
+              onChange={(e) =>
+                setForm({ ...form, displayName: e.target.value })
+              }
+              placeholder="用于区分不同平台账号"
             />
           </Field>
-        </details>
-        <label className="ui-checkbox-label">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-          />
-          启用该账号
-        </label>
-        <div className="ui-form-footer">
-          <Button disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={busy || !form.displayName.trim()}
-          >
-            {busy ? "保存中…" : "保存账号"}
-          </Button>
-        </div>
+          <Field label="平台 UID">
+            <Input
+              maxLength={120}
+              value={form.uid}
+              onChange={(e) => setForm({ ...form, uid: e.target.value })}
+              placeholder="平台账号的唯一 ID"
+            />
+          </Field>
+          <details className="ui-advanced">
+            <summary>高级连接设置</summary>
+            <Field label="独立登录目录">
+              <Input
+                value={form.chromeProfile}
+                onChange={(e) =>
+                  setForm({ ...form, chromeProfile: e.target.value })
+                }
+                placeholder="独立 Chrome 用户目录"
+              />
+            </Field>
+            <Field label="连接端口">
+              <Input
+                type="number"
+                min={1024}
+                max={65535}
+                value={form.chromePort}
+                onChange={(e) =>
+                  setForm({ ...form, chromePort: e.target.value })
+                }
+                placeholder="9333"
+              />
+            </Field>
+          </details>
+          <label className="ui-checkbox-label">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+            />
+            启用该账号
+          </label>
+          <div className="ui-form-footer">
+            <Button disabled={busy} onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={busy || !form.displayName.trim()}
+            >
+              {busy ? "保存中…" : "保存账号"}
+            </Button>
+          </div>
+        </FieldGroup>
       </form>
     </Panel>
   );
@@ -234,7 +242,7 @@ export function PersonasPage({
       </div>
       <div className="persona-grid">
         {personas.map((persona, index) => (
-          <article
+          <Card
             className={
               "persona-card " + (current?.id === persona.id ? "is-current" : "")
             }
@@ -269,13 +277,10 @@ export function PersonasPage({
                 ))}
             </div>
             <footer>
-              <button
-                className="ui-text-button"
-                onClick={() => setProfile(persona)}
-              >
+              <Button size="sm" onClick={() => setProfile(persona)}>
                 查看画像
                 <ArrowRightIcon size={14} />
-              </button>
+              </Button>
               <button
                 className={
                   "persona-select " +
@@ -286,7 +291,7 @@ export function PersonasPage({
                 {persona.id === current?.id ? "当前画像" : "切换到此画像"}
               </button>
             </footer>
-          </article>
+          </Card>
         ))}
       </div>
       <section className="workspace-section persona-account-section">
@@ -386,7 +391,7 @@ export function PersonasPage({
         <Panel
           title={profile.name}
           description={profile.vertical}
-          drawer
+          wide
           onClose={() => setProfile(null)}
         >
           <dl className="persona-profile">

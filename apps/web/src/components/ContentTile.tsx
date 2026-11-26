@@ -8,6 +8,13 @@ import {
   EyeSlashIcon,
   PlayIcon,
 } from "@phosphor-icons/react";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  CardFooter,
+} from "./ui/card";
 import { Cover } from "./Cover";
 import { PlatformLogo } from "./PlatformLogo";
 import { formatNumber, formatDate, PLATFORM_LABELS } from "./ui";
@@ -37,7 +44,7 @@ export function ContentTile({
   onArchive?: () => void;
 }) {
   return (
-    <article className="content-tile">
+    <Card className="content-tile">
       <div className="content-tile-visual">
         <button
           className="content-tile-cover"
@@ -71,15 +78,19 @@ export function ContentTile({
           </span>
         ) : null}
       </div>
-      <div className="content-tile-body">
-        <button className="content-tile-title" onClick={onOpen}>
-          {post.title || post.text.slice(0, 60)}
-        </button>
+      <CardHeader className="content-tile-heading">
+        <CardTitle>
+          <button className="content-tile-title" onClick={onOpen}>
+            {post.title || post.text.slice(0, 60)}
+          </button>
+        </CardTitle>
         <div className="content-author">
           <span className="mini-avatar">{post.authorName.slice(0, 1)}</span>
           <span>{post.authorName || "未知作者"}</span>
           <time>{formatDate(post.publishedAt).split(" ")[0]}</time>
         </div>
+      </CardHeader>
+      <CardContent className="content-tile-body">
         <div className="content-numbers">
           <span title="点赞">
             <HeartIcon size={14} />
@@ -103,50 +114,50 @@ export function ContentTile({
             {reasons[0]?.label}
           </button>
         ) : null}
-        <footer className="content-tile-footer">
-          <IconButton
-            label={saved ? "已加入内容库" : "加入内容库"}
-            className={saved ? "is-saved" : ""}
-            disabled={saved || busy}
-            onClick={onSave}
-          >
-            <BookmarkSimpleIcon size={17} weight={saved ? "fill" : "regular"} />
-          </IconButton>
-          <button className="content-detail-link" onClick={onOpen}>
-            查看详情
-          </button>
-          <ActionMenu
-            label={`更多：${post.title}`}
-            items={[
-              {
-                label: "打开原帖",
-                icon: <ArrowSquareOutIcon size={16} />,
-                action: () => openExternal(post.url),
-                disabled: !/^https?:/.test(post.url),
-              },
-              ...(onArchive
-                ? [
-                    {
-                      label: "存档素材",
-                      icon: <DownloadSimpleIcon size={16} />,
-                      action: onArchive,
-                      disabled: busy,
-                    },
-                  ]
-                : []),
-              ...(onIgnore
-                ? [
-                    {
-                      label: ignored ? "恢复推荐" : "不感兴趣",
-                      icon: <EyeSlashIcon size={16} />,
-                      action: onIgnore,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </footer>
-      </div>
-    </article>
+      </CardContent>
+      <CardFooter className="content-tile-footer">
+        <IconButton
+          label={saved ? "已加入内容库" : "加入内容库"}
+          className={saved ? "is-saved" : ""}
+          disabled={saved || busy}
+          onClick={onSave}
+        >
+          <BookmarkSimpleIcon size={17} weight={saved ? "fill" : "regular"} />
+        </IconButton>
+        <button className="content-detail-link" onClick={onOpen}>
+          查看详情
+        </button>
+        <ActionMenu
+          label={`更多：${post.title}`}
+          items={[
+            {
+              label: "打开原帖",
+              icon: <ArrowSquareOutIcon size={16} />,
+              action: () => openExternal(post.url),
+              disabled: !/^https?:/.test(post.url),
+            },
+            ...(onArchive
+              ? [
+                  {
+                    label: "存档素材",
+                    icon: <DownloadSimpleIcon size={16} />,
+                    action: onArchive,
+                    disabled: busy,
+                  },
+                ]
+              : []),
+            ...(onIgnore
+              ? [
+                  {
+                    label: ignored ? "恢复推荐" : "不感兴趣",
+                    icon: <EyeSlashIcon size={16} />,
+                    action: onIgnore,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </CardFooter>
+    </Card>
   );
 }

@@ -1,7 +1,4 @@
 import { type ButtonHTMLAttributes, type ReactNode } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   DotsThreeIcon,
   MagnifyingGlassIcon,
@@ -10,33 +7,59 @@ import {
   CheckCircleIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
+import { cn } from "@/lib/utils";
+import { Button } from "./ui/button";
+import { Card } from "./ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+} from "./ui/dropdown-menu";
+import { Tooltip, TooltipTrigger, TooltipContent } from "./ui/tooltip";
+import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import { Alert, AlertDescription } from "./ui/alert";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyTitle,
+  EmptyDescription,
+  EmptyMedia,
+  EmptyContent,
+} from "./ui/empty";
+import { Skeleton } from "./ui/skeleton";
+import { Badge } from "./ui/badge";
 
 export function IconButton({
   label,
   children,
-  className = "",
+  className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
-    <Tooltip.Provider delayDuration={400}>
-      <Tooltip.Root>
-        <Tooltip.Trigger asChild>
-          <button
-            type="button"
-            aria-label={label}
-            className={`ui-icon-button ${className}`}
-            {...props}
-          >
-            {children}
-          </button>
-        </Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Content className="ui-tooltip" sideOffset={6}>
-            {label}
-          </Tooltip.Content>
-        </Tooltip.Portal>
-      </Tooltip.Root>
-    </Tooltip.Provider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          className={cn("ui-icon-button", className)}
+          {...props}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 export function ActionMenu({
@@ -53,28 +76,33 @@ export function ActionMenu({
   }>;
 }) {
   return (
-    <Dropdown.Root>
-      <Dropdown.Trigger asChild>
-        <button type="button" className="ui-icon-button" aria-label={label}>
-          <DotsThreeIcon size={20} weight="bold" />
-        </button>
-      </Dropdown.Trigger>
-      <Dropdown.Portal>
-        <Dropdown.Content className="ui-menu" sideOffset={5} align="end">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="ui-icon-button"
+          aria-label={label}
+        >
+          <DotsThreeIcon weight="bold" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={6}>
+        <DropdownMenuGroup>
           {items.map((item) => (
-            <Dropdown.Item
+            <DropdownMenuItem
               key={item.label}
-              className={`ui-menu-item ${item.danger ? "danger" : ""}`}
               disabled={item.disabled}
+              variant={item.danger ? "destructive" : "default"}
               onSelect={item.action}
             >
               {item.icon}
               {item.label}
-            </Dropdown.Item>
+            </DropdownMenuItem>
           ))}
-        </Dropdown.Content>
-      </Dropdown.Portal>
-    </Dropdown.Root>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 export function Panel({
@@ -83,44 +111,30 @@ export function Panel({
   children,
   onClose,
   wide = false,
-  drawer = false,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
-  drawer?: boolean;
 }) {
   return (
-    <Dialog.Root
+    <Dialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content
-          className={`ui-panel ${drawer ? "ui-drawer" : ""} ${wide ? "ui-panel-wide" : ""}`}
-        >
-          <header className="ui-panel-head">
-            <div>
-              <Dialog.Title>{title}</Dialog.Title>
-              <Dialog.Description className={description ? "" : "sr-only"}>
-                {description || title}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button className="ui-icon-button" aria-label="关闭弹窗">
-                <XIcon size={20} />
-              </button>
-            </Dialog.Close>
-          </header>
-          <div className="ui-panel-body">{children}</div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <DialogContent className={cn("ui-panel", wide && "ui-panel-wide")}>
+        <DialogHeader className="ui-panel-head">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className={cn(!description && "sr-only")}>
+            {description || title}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="ui-panel-body">{children}</div>
+      </DialogContent>
+    </Dialog>
   );
 }
 export function SearchBox({
@@ -155,19 +169,26 @@ export function FilterTabs({
   items: Array<{ id: string; label: string; count?: number }>;
 }) {
   return (
-    <div className="ui-filter-tabs" role="group" aria-label="内容筛选">
+    <ToggleGroup
+      type="single"
+      value={value}
+      onValueChange={(next) => {
+        if (next) onChange(next);
+      }}
+      className="ui-filter-tabs"
+      aria-label="内容筛选"
+      spacing={1}
+      size="sm"
+    >
       {items.map((item) => (
-        <button
-          type="button"
-          key={item.id}
-          aria-pressed={value === item.id}
-          onClick={() => onChange(item.id)}
-        >
+        <ToggleGroupItem key={item.id} value={item.id}>
           {item.label}
-          {item.count !== undefined ? <span>{item.count}</span> : null}
-        </button>
+          {item.count !== undefined ? (
+            <Badge variant="secondary">{item.count}</Badge>
+          ) : null}
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   );
 }
 export function Notice({
@@ -181,22 +202,25 @@ export function Notice({
 }) {
   if (!message) return null;
   return (
-    <div
-      className={`ui-notice ${error ? "is-error" : ""}`}
+    <Alert
+      variant={error ? "destructive" : "default"}
+      className={cn("ui-notice", error && "is-error")}
       role={error ? "alert" : "status"}
     >
-      {error ? <WarningCircleIcon size={18} /> : <CheckCircleIcon size={18} />}
-      <span>{message}</span>
+      {error ? <WarningCircleIcon /> : <CheckCircleIcon />}
+      <AlertDescription>{message}</AlertDescription>
       {onClose ? (
-        <button
+        <Button
+          variant="ghost"
+          size="icon-xs"
           className="ui-icon-button"
           aria-label="关闭提示"
           onClick={onClose}
         >
-          <XIcon size={16} />
-        </button>
+          <XIcon />
+        </Button>
       ) : null}
-    </div>
+    </Alert>
   );
 }
 export function EmptyState({
@@ -209,25 +233,29 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="ui-empty">
-      <div className="ui-empty-icon">
-        <TrayIcon size={28} weight="duotone" />
-      </div>
-      <strong>{title}</strong>
-      {description ? <p>{description}</p> : null}
-      {action}
-    </div>
+    <Empty className="ui-empty">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <TrayIcon weight="duotone" />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        {description ? (
+          <EmptyDescription>{description}</EmptyDescription>
+        ) : null}
+      </EmptyHeader>
+      {action ? <EmptyContent>{action}</EmptyContent> : null}
+    </Empty>
   );
 }
 export function LoadingGrid() {
   return (
     <div className="content-grid" aria-label="正在加载" role="status">
-      {Array.from({ length: 8 }, (_, i) => (
-        <div className="ui-skeleton-card" key={i}>
-          <div />
-          <span />
-          <span />
-        </div>
+      {Array.from({ length: 8 }, (_, index) => (
+        <Card className="ui-skeleton-card" key={index}>
+          <Skeleton className="ui-skeleton-cover" />
+          <Skeleton className="ui-skeleton-line" />
+          <Skeleton className="ui-skeleton-line is-short" />
+        </Card>
       ))}
     </div>
   );
@@ -238,7 +266,7 @@ export function MetricStrip({
   items: Array<{ label: string; value: ReactNode; note?: string }>;
 }) {
   return (
-    <div className="ui-metric-strip">
+    <Card className="ui-metric-strip">
       {items.map((item) => (
         <div key={item.label}>
           <span>{item.label}</span>
@@ -246,7 +274,7 @@ export function MetricStrip({
           {item.note ? <small>{item.note}</small> : null}
         </div>
       ))}
-    </div>
+    </Card>
   );
 }
 export function openExternal(url: string) {

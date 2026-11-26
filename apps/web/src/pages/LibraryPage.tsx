@@ -30,6 +30,7 @@ import {
   stageLabel,
 } from "../components/LibraryEditor";
 import { ContentDetail } from "../components/ContentDetail";
+import { Card } from "../components/ui/card";
 import { PlatformLogo } from "../components/PlatformLogo";
 
 function exportDraft(item: LibraryItem) {
@@ -328,7 +329,7 @@ export function LibraryPage({
                     : item.status === stage.id,
                 )
                 .map((item) => (
-                  <article className="library-board-item" key={item.id}>
+                  <Card className="library-board-item" key={item.id}>
                     <button
                       className="library-title"
                       onClick={() => setEditing(item)}
@@ -350,7 +351,7 @@ export function LibraryPage({
                         label={"操作：" + item.title}
                       />
                     </footer>
-                  </article>
+                  </Card>
                 ))}
             </section>
           ))}
