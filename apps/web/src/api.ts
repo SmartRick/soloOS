@@ -350,6 +350,53 @@ export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
   files: string[];
 }
 
+export interface LegacyPublishSystem {
+  health: LegacyPublishBoard["health"];
+  episodes: LegacyPublishEpisode[];
+  feed: LegacyPublishBoard["feed"];
+  actions: Array<{
+    type?: string;
+    label?: string;
+    done?: boolean;
+    ok?: boolean | null;
+    tail?: string;
+    startedAt?: string;
+    endedAt?: string;
+  }>;
+  siteOn: boolean;
+  siteName: string;
+  siteSalesOnly: boolean;
+  siteError: string;
+  integrations: {
+    feishu: {
+      webhook: string;
+      login: boolean;
+      lastTest: { ok?: boolean; error?: string; ts?: string } | null;
+    };
+    site: {
+      enabled: boolean;
+      salesOnly: boolean;
+      shopName: string;
+      name: string;
+      base: string;
+      adminPath: string;
+      coursesApi: string;
+      dashboardApi: string;
+      coursePath: string;
+      logo: string;
+      lastTest: { ok?: boolean; error?: string; ts?: string } | null;
+      summary: { reg: number; revenue: number } | null;
+    };
+  };
+  bilibiliAccounts: Array<{
+    id: string;
+    name: string;
+    uid: string;
+    enabled: boolean;
+  }>;
+  now: string;
+}
+
 export interface LegacyPublishConvert {
   episodes: LegacyPublishEpisode[];
   siteOn: boolean;
@@ -839,6 +886,17 @@ export const api = {
     request<LegacyPublishTraffic>("/api/publish/legacy/traffic"),
   publishLegacyConvert: () =>
     request<LegacyPublishConvert>("/api/publish/legacy/convert"),
+  publishLegacySystem: () =>
+    request<LegacyPublishSystem>("/api/publish/legacy/system"),
+  publishSettings: () =>
+    request<{ settings: Record<string, unknown>; configured: boolean }>(
+      "/api/publish/settings",
+    ),
+  updatePublishSettings: (patch: Record<string, unknown>) =>
+    request<{ settings: Record<string, unknown> }>(
+      "/api/publish/settings",
+      { method: "PUT", body: JSON.stringify(patch) },
+    ),
   publishLegacyEpisode: (id: string) =>
     request<LegacyPublishEpisodeDetail>(
       `/api/publish/legacy/episodes/${encodeURIComponent(id)}`,

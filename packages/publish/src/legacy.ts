@@ -7,7 +7,10 @@ import type {
   PublishSample,
   PublishTask,
 } from "@maitian/db";
-import type { PublishConfigService } from "./config.js";
+import type {
+  PublishConfigService,
+  PublishSettings,
+} from "./config.js";
 import { PublishReviewService, type PublishReviewResult } from "./review.js";
 import { buildSalesSummary } from "./sales.js";
 import { publishAccountTargets } from "./accounts.js";
@@ -302,11 +305,97 @@ export class PublishLegacyService {
     };
   }
 
-  async board() {
+  async system() {
     const settings = this.config.get();
     const site = settings.site;
-    const siteOn = Boolean(site);
-    const siteSalesOnly = Boolean(site?.salesOnly);
+    const siteDays = this.repo.siteDaily(400);
+    const cutoff = new Date(Date.now() - 7 * 864e5)
+      .toISOString()
+      .slice(0, 10);
+    const recentSiteDays = siteDays.filter(
+      (day) => day.day >= cutoff,
+    );
+    const summary =
+      site && !site.salesOnly
+        ? {
+            reg: recentSiteDays.reduce(
+              (total, day) => total + (day.reg ?? 0),
+              0,
+            ),
+            revenue: recentSiteDays.reduce(
+              (total, day) => total + (day.revenue ?? 0),
+              0,
+            ),
+          }
+        : null;
+    return {
+      health: await this.health(settings),
+      episodes: this.repo
+        .episodes()
+        .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
+        .map((episode) => this.view(episode)),
+      feed: this.feed(),
+      actions: [],
+      siteOn: Boolean(site),
+      siteName: String(site?.name ?? ""),
+      siteSalesOnly: Boolean(site?.salesOnly),
+      siteError: this.repo.getMeta("siteError") ?? "",
+      integrations: {
+        feishu: {
+          webhook: settings.feishuWebhook || "",
+          login: settings.web?.login === "feishu",
+          lastTest: this.metaJson("integrations.feishu.lastTest"),
+        },
+        site: {
+          enabled: Boolean(site),
+          salesOnly: Boolean(site?.salesOnly),
+          shopName: String(site?.shopName ?? ""),
+          name: String(site?.name ?? ""),
+          base: String(site?.base ?? ""),
+          adminPath: String(site?.adminPath ?? "/admin"),
+          coursesApi: String(
+            site?.coursesApi ?? "/api/courses?admin=1",
+          ),
+          dashboardApi: String(
+            site?.dashboardApi ?? "/api/admin/dashboard",
+          ),
+          coursePath: String(
+            site?.coursePath ?? "/series/{seriesId}?courseId={id}",
+          ),
+          logo: String(site?.logo ?? ""),
+          lastTest: this.metaJson("integrations.site.lastTest"),
+          summary,
+        },
+      },
+      bilibiliAccounts: (Array.isArray(
+        (settings as Record<string, unknown>).bilibiliAccounts,
+      )
+        ? ((settings as Record<string, unknown>)
+            .bilibiliAccounts as Array<Record<string, unknown>>)
+        : []
+      )
+        .filter((account) => !account.removed)
+        .map(({ id, name, uid, enabled }) => ({
+          id: String(id ?? ""),
+          name: String(name ?? ""),
+          uid: String(uid ?? ""),
+          enabled: enabled !== false,
+        })),
+      now: new Date().toISOString(),
+    };
+  }
+
+  private metaJson(key: string): unknown {
+    const value = this.repo.getMeta(key);
+    if (!value) return null;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+
+  private async health(settings: PublishSettings) {
     const platforms = this.platforms();
     const basePlatforms = [
       "bilibili",
@@ -319,6 +408,28 @@ export class PublishLegacyService {
       "threads",
       ...(platforms.includes("wechat") ? ["wechat"] : []),
     ];
+    return {
+      webOnly: false,
+      nas: Boolean(settings.rootPath && fs.existsSync(settings.rootPath)),
+      chrome: await this.chromeUp(settings.chromePort),
+      metricsDay: this.repo.getMeta("metricsDay") ?? "",
+      doctorDay: this.repo.getMeta("doctorDay") ?? "",
+      platforms: basePlatforms.map((platform) => ({
+        id: platform,
+        name: NAMES[platform] ?? platform,
+        state: this.repo.getMeta(`login:${platform}`) ?? "",
+        reason: this.repo.getMeta(`loginReason:${platform}`) ?? "",
+        day: this.repo.getMeta(`loginDay:${platform}`) ?? "",
+        disabled: (settings.disabled ?? []).includes(platform),
+      })),
+    };
+  }
+
+  async board() {
+    const settings = this.config.get();
+    const site = settings.site;
+    const siteOn = Boolean(site);
+    const siteSalesOnly = Boolean(site?.salesOnly);
     const days = this.repo.siteDaily(400);
     const sales =
       siteOn && siteSalesOnly
@@ -384,23 +495,7 @@ export class PublishLegacyService {
         views: sample.views,
       })),
       feed: this.feed(),
-      health: {
-        webOnly: false,
-        nas: Boolean(
-          settings.rootPath && fs.existsSync(settings.rootPath),
-        ),
-        chrome: await this.chromeUp(settings.chromePort),
-        metricsDay: this.repo.getMeta("metricsDay") ?? "",
-        doctorDay: this.repo.getMeta("doctorDay") ?? "",
-        platforms: basePlatforms.map((platform) => ({
-          id: platform,
-          name: NAMES[platform] ?? platform,
-          state: this.repo.getMeta(`login:${platform}`) ?? "",
-          reason: this.repo.getMeta(`loginReason:${platform}`) ?? "",
-          day: this.repo.getMeta(`loginDay:${platform}`) ?? "",
-          disabled: (settings.disabled ?? []).includes(platform),
-        })),
-      },
+      health: await this.health(settings),
       now: new Date().toISOString(),
     };
   }

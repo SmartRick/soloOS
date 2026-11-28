@@ -14,7 +14,7 @@ function scopedStyle(): string {
     .replace('@import "./tokens.css";', "")
     .replace(/:root/g, ":host")
     .replace(/\bhtml\s*,\s*body\b/g, ":host")
-    .replace(/\bbody\s*\{/g, ":host{");
+    .replace(/(^|[\n,}])body\s*\{/g, "$1:host{");
   return `${tokens}\n${pageCss}\n:host{display:block;position:relative;min-height:100%;isolation:isolate;}`;
 }
 

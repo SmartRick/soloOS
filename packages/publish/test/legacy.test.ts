@@ -138,5 +138,9 @@ it("reconstructs the legacy episode shape and serves project covers", async () =
   expect(traffic.accountTraffic?.statuses).toHaveLength(3);
   expect(traffic.accountTraffic?.videos).toHaveLength(0);
   expect(traffic.accountError).toBe("");
+  const system = await legacy.system();
+  expect(system.health.platforms.length).toBeGreaterThan(0);
+  expect(system.integrations.site.enabled).toBe(false);
+  expect(system.bilibiliAccounts).toHaveLength(0);
   db.close();
 });
