@@ -2,26 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, type LegacyPublishEpisode } from "../api";
 import { LegacyShadow } from "../components/LegacyShadow";
-
-const pad = (value: number) => String(value).padStart(2, "0");
-
-function when(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function fmt(value: number): string {
-  return Math.round(value).toLocaleString("en-US");
-}
-
-function coverUrl(episode: LegacyPublishEpisode): string {
-  const key = episode.covers.includes("4x3")
-    ? "4x3"
-    : (episode.covers[0] ?? "");
-  return `/api/publish/episodes/${encodeURIComponent(episode.id)}/cover?k=${encodeURIComponent(key)}&v=${encodeURIComponent(episode.coverVer)}`;
-}
+import { coverUrl, fmt, when } from "../components/publish-format";
 
 export function OperationsArchivePage() {
   const navigate = useNavigate();
