@@ -7,6 +7,7 @@ import type {
   PostRepository,
 } from "@maitian/db";
 import type { DataXAccount, DataXClient, DataXPost } from "@maitian/datax";
+import type { ImageStore } from "./images.js";
 import {
   normalizeAuthor,
   normalizePost,
@@ -36,6 +37,7 @@ export class BenchmarkService {
     private readonly authors: AuthorRepository,
     private readonly posts: PostRepository,
     private readonly datax: DataXClient,
+    private readonly images?: ImageStore,
   ) {}
 
   list(personaId: string) {
@@ -59,8 +61,13 @@ export class BenchmarkService {
     const account = envelope.data?.item;
     if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
 
-    const author = normalizeAuthor(platform, account);
+    const normalizedAuthor = normalizeAuthor(platform, account);
+    const avatarUrl =
+      (await this.images?.persistAuthorAvatar(normalizedAuthor)) ??
+      normalizedAuthor.avatarUrl;
+    const author = { ...normalizedAuthor, avatarUrl };
     this.authors.upsert(author, account);
+    this.authors.recordSnapshot(author);
     const benchmark = this.benchmarks.add({
       personaId,
       platform,
@@ -99,8 +106,13 @@ export class BenchmarkService {
     );
     const account = profileEnvelope.data?.item;
     if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
-    const author = normalizeAuthor(platform, account);
+    const normalizedAuthor = normalizeAuthor(platform, account);
+    const avatarUrl =
+      (await this.images?.persistAuthorAvatar(normalizedAuthor)) ??
+      normalizedAuthor.avatarUrl;
+    const author = { ...normalizedAuthor, avatarUrl };
     this.authors.upsert(author, account);
+    this.authors.recordSnapshot(author);
 
     const postsEnvelope = await this.datax.call<DataXPost>(
       postsCapability(platform),
@@ -108,13 +120,26 @@ export class BenchmarkService {
       { maxPrice: "0.05", cacheTtlMs: 0 },
     );
     const items = postsEnvelope.data?.items ?? [];
+    const saved: Array<Omit<Post, "firstSeenAt" | "lastSeenAt">> = [];
     for (const item of items) {
       const post = normalizePost(platform, item, "benchmark");
       if (!post.postId) continue;
       if (!post.authorId) post.authorId = benchmark.authorId;
       if (!post.authorName) post.authorName = author.name;
+      const existing = this.posts.get(platform, post.postId);
+      if (existing?.coverUrl.startsWith("/api/archive/media/"))
+        post.coverUrl = existing.coverUrl;
       this.posts.upsert(post, item);
       this.posts.addMetrics(platform, post.postId, post.metrics);
+      this.posts.recordSnapshot(post);
+      saved.push(post);
+    }
+    if (this.images) {
+      await Promise.allSettled(
+        saved.slice(0, 12).map((post) =>
+          this.images!.persistCover(post.platform, post.postId, post.coverUrl),
+        ),
+      );
     }
 
     const recent = this.posts.listByAuthor(platform, benchmark.authorId, 50);
@@ -136,6 +161,67 @@ export class BenchmarkService {
       baselineEngagement: baseline,
       tier,
     };
+  }
+
+  trend(id: number, days = 30) {
+    const benchmark = this.benchmarks.get(id);
+    if (!benchmark) throw new Error(`benchmark not found: ${id}`);
+    const followers = this.authors.snapshots(
+      benchmark.platform,
+      benchmark.authorId,
+      days,
+    );
+    const posts = this.posts.listByAuthor(
+      benchmark.platform,
+      benchmark.authorId,
+      20,
+    );
+    const byDay = new Map<string, number[]>();
+    const postSeries = posts.slice(0, 8).map((post) => {
+      const snapshots = this.posts.snapshots(
+        post.platform,
+        post.postId,
+        days,
+      );
+      for (const row of snapshots) {
+        const record = row as {
+          day: string;
+          likes?: number | null;
+          comments?: number | null;
+          favorites?: number | null;
+          shares?: number | null;
+          views?: number | null;
+        };
+        const engagement =
+          (record.likes ?? 0) +
+          2 * (record.comments ?? 0) +
+          2 * (record.favorites ?? 0) +
+          3 * (record.shares ?? 0);
+        const list = byDay.get(record.day) ?? [];
+        list.push(engagement);
+        byDay.set(record.day, list);
+      }
+      return {
+        platform: post.platform,
+        postId: post.postId,
+        title: post.title,
+        series: snapshots,
+      };
+    });
+    const engagement = [...byDay.entries()]
+      .map(([day, values]) => {
+        const sorted = values.sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return {
+          day,
+          value:
+            sorted.length % 2
+              ? sorted[mid]!
+              : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2,
+        };
+      })
+      .sort((a, b) => a.day.localeCompare(b.day));
+    return { followers, engagement, posts: postSeries };
   }
 
   remove(id: number): void {
