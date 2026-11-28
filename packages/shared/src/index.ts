@@ -306,6 +306,52 @@ export interface LibraryItem {
   updatedAt: string;
 }
 
+export const LIBRARY_PROPOSAL_STATUSES = [
+  "pending",
+  "applied",
+  "discarded",
+] as const;
+export type LibraryProposalStatus =
+  (typeof LIBRARY_PROPOSAL_STATUSES)[number];
+
+export interface LibraryProposalPatch {
+  title?: string;
+  angle?: string;
+  body?: string;
+  notes?: string;
+  tags?: string[];
+  status?: LibraryStatus;
+  folderId?: number | null;
+}
+
+export interface LibraryProposal {
+  id: number;
+  personaId: string;
+  itemId: number;
+  baseRevision: number;
+  patch: LibraryProposalPatch;
+  summary: string;
+  status: LibraryProposalStatus;
+  createdAt: string;
+  appliedAt: string | null;
+}
+
+export const libraryProposalInputSchema = z.object({
+  baseRevision: z.number().int().nonnegative().optional(),
+  summary: z.string().trim().max(500).default(""),
+  patch: z.object({
+    title: z.string().max(200).optional(),
+    angle: z.string().max(1000).optional(),
+    body: z.string().max(200000).optional(),
+    notes: z.string().max(200000).optional(),
+    tags: z.array(z.string().max(40)).max(30).optional(),
+    status: z.enum(LIBRARY_STATUSES).optional(),
+    folderId: z.number().int().positive().nullable().optional(),
+  }),
+});
+
+export type LibraryProposalInput = z.infer<typeof libraryProposalInputSchema>;
+
 export interface ApiErrorBody {
   error: string;
   message?: string;

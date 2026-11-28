@@ -8,6 +8,7 @@ import {
   DataXArchiveRepository,
   InsightRepository,
   JobRepository,
+  LibraryProposalRepository,
   LibraryRepository,
   OwnAccountRepository,
   PersonaRepository,
@@ -27,6 +28,7 @@ import { ImageStore } from "./images.js";
 import { AttachmentService } from "./attachments.js";
 import { ReviewService } from "./review.js";
 import { AnalysisService } from "./analysis.js";
+import { LibraryProposalService } from "./proposals.js";
 
 export * from "./accounts.js";
 export * from "./personas.js";
@@ -38,6 +40,7 @@ export * from "./images.js";
 export * from "./attachments.js";
 export * from "./review.js";
 export * from "./analysis.js";
+export * from "./proposals.js";
 
 export interface CoreServices {
   personas: PersonaService;
@@ -55,6 +58,7 @@ export interface CoreServices {
   analyses: ContentAnalysisRepository;
   recommendations: RecommendationRepository;
   library: LibraryRepository;
+  libraryProposals: LibraryProposalService;
   insights: InsightRepository;
   jobs: JobRepository;
   cancelJob?: (id: string) => void;
@@ -68,6 +72,7 @@ export interface CoreServices {
     posts: PostRepository;
     archive: DataXArchiveRepository;
     library: LibraryRepository;
+    libraryProposals: LibraryProposalRepository;
     insights: InsightRepository;
     agentRuns: AgentRunRepository;
     recommendations: RecommendationRepository;
@@ -98,6 +103,7 @@ export function createCoreServices(
   const postRepo = new PostRepository(db);
   const archiveRepo = new DataXArchiveRepository(db);
   const libraryRepo = new LibraryRepository(db);
+  const libraryProposalRepo = new LibraryProposalRepository(db);
   const insightRepo = new InsightRepository(db);
   const agentRunRepo = new AgentRunRepository(db);
   const recommendationRepo = new RecommendationRepository(db);
@@ -161,6 +167,10 @@ export function createCoreServices(
     analyses: analysisRepo,
     recommendations: recommendationRepo,
     library: libraryRepo,
+    libraryProposals: new LibraryProposalService(
+      libraryRepo,
+      libraryProposalRepo,
+    ),
     insights: insightRepo,
     jobs: jobRepo,
     posts: postRepo,
@@ -173,6 +183,7 @@ export function createCoreServices(
       posts: postRepo,
       archive: archiveRepo,
       library: libraryRepo,
+      libraryProposals: libraryProposalRepo,
       insights: insightRepo,
       agentRuns: agentRunRepo,
       recommendations: recommendationRepo,

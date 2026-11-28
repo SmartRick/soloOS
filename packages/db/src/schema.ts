@@ -435,4 +435,21 @@ CREATE TABLE IF NOT EXISTS review_snapshots (
 );
 CREATE INDEX IF NOT EXISTS review_snapshots_persona ON review_snapshots(persona_id, day DESC);
 ` },
+  { version: 8, name: "library-proposals", sql: `
+CREATE TABLE IF NOT EXISTS library_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona_id TEXT NOT NULL,
+  item_id INTEGER NOT NULL,
+  base_revision INTEGER NOT NULL,
+  patch_json TEXT NOT NULL DEFAULT '{}',
+  summary TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  applied_at TEXT,
+  FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE,
+  FOREIGN KEY (item_id) REFERENCES library_items(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS library_proposals_item ON library_proposals(item_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS library_proposals_persona ON library_proposals(persona_id, status, created_at DESC);
+` },
 ];
