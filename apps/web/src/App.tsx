@@ -14,6 +14,7 @@ import { IntelPage } from "./pages/IntelPage";
 import { TasksPage } from "./pages/TasksPage";
 import { OperationsArchivePage } from "./pages/OperationsArchivePage";
 import { OperationsCalendarPage } from "./pages/OperationsCalendarPage";
+import { OperationsEpisodePage } from "./pages/OperationsEpisodePage";
 import { isOperationsPage, pageForPath } from "./navigation";
 import { Button, Empty } from "./components/ui";
 
@@ -28,9 +29,13 @@ function AppInner() {
   const setPage = (next: Page) => navigate(`/${next}`);
   const operationsPage = page ? isOperationsPage(page) : false;
   const publishingView = new URLSearchParams(location.search).get("view");
+  const episodePreviewId = location.pathname.startsWith("/migration/episode/")
+    ? decodeURIComponent(location.pathname.slice("/migration/episode/".length))
+    : null;
+  const shellPage = episodePreviewId ? "publishing" : page;
   const nativePublishing = page === "publishing" && !publishingView;
   const nativeOperations =
-    nativePublishing || page === "calendar";
+    Boolean(episodePreviewId) || nativePublishing || page === "calendar";
   const [health, setHealth] = useState<Health | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formPersona, setFormPersona] = useState<Persona | null>(null);
@@ -56,9 +61,9 @@ function AppInner() {
   return (
     <>
       <AppShell
-        page={page ?? "board"}
-        fullHeight={page === "agent"}
-        operations={operationsPage}
+        page={shellPage ?? "board"}
+        fullHeight={shellPage === "agent"}
+        operations={operationsPage || Boolean(episodePreviewId)}
         health={health}
         onNewPersona={openNew}
         onOpenPersona={openEdit}
@@ -72,9 +77,12 @@ function AppInner() {
         {page === "tasks" ? <TasksPage key={current?.id} /> : null}
         {nativePublishing ? <OperationsArchivePage /> : null}
         {page === "calendar" ? <OperationsCalendarPage /> : null}
+        {episodePreviewId ? (
+          <OperationsEpisodePage id={episodePreviewId} />
+        ) : null}
         {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
         {page && operationsPage && !nativeOperations ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
-        {!page ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
+        {!page && !episodePreviewId ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
       </AppShell>
 
       {formOpen ? (

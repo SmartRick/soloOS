@@ -4,9 +4,11 @@ import type {
   PublishEpisode,
   PublishMetric,
   PublishRepository,
+  PublishSample,
   PublishTask,
 } from "@maitian/db";
 import type { PublishConfigService } from "./config.js";
+import { PublishReviewService, type PublishReviewResult } from "./review.js";
 
 const NAMES: Record<string, string> = {
   bilibili: "B站",
@@ -35,6 +37,7 @@ const STATE_CN: Record<string, string> = {
   skipped: "已跳过",
 };
 
+const DAY = 864e5;
 const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -43,6 +46,13 @@ const MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
 };
+
+export interface LegacyPublishCopy {
+  title: string;
+  body: string;
+  tags: string[];
+  covers: string[];
+}
 
 export interface LegacyPublishTask {
   platform: string;
@@ -63,6 +73,23 @@ export interface LegacyPublishTask {
   } | null;
   publishedAt: string;
   publishedTitle: string;
+  copy?: LegacyPublishCopy;
+  shot?: boolean;
+}
+
+export interface LegacyPublishReview {
+  age: number;
+  partial: boolean;
+  views: number;
+  ints: number;
+  rows: Array<{ p: string; views: number; inter: number }>;
+  prev: {
+    nick: string;
+    views: number;
+    rows: Array<{ p: string; views: number }>;
+  } | null;
+  fans: number;
+  conv: PublishReviewResult["conv"];
 }
 
 export interface LegacyPublishEpisode {
@@ -81,6 +108,13 @@ export interface LegacyPublishEpisode {
   tasks: LegacyPublishTask[];
   views: number;
   inter: number;
+  campaign: string;
+  siteOn: boolean;
+  siteSalesOnly: boolean;
+  siteName: string;
+  platforms: string[];
+  reviews?: LegacyPublishReview[];
+  samples?: PublishSample[];
 }
 
 function shortName(name: string): string {
@@ -123,10 +157,14 @@ function latestMetrics(metrics: PublishMetric[]): Map<string, PublishMetric> {
 }
 
 export class PublishLegacyService {
+  private readonly reviewService: PublishReviewService;
+
   constructor(
     private readonly repo: PublishRepository,
     private readonly config: PublishConfigService,
-  ) {}
+  ) {
+    this.reviewService = new PublishReviewService(repo, config);
+  }
 
   overview() {
     return {
@@ -138,12 +176,14 @@ export class PublishLegacyService {
   episode(id: string) {
     const episode = this.repo.getEpisode(id);
     if (!episode) return null;
-    const view = this.view(episode);
+    const view = this.view(episode, true);
     const snapshot = this.repo.getSnapshot(id);
     return {
       ...view,
       logs: this.repo.recentLogs(id, 200),
       metrics: this.repo.metricsForEpisode(id, 2000),
+      samples: this.repo.samplesForEpisode(id, 5000),
+      reviews: this.reviewsFor(episode, view.campaign),
       snapshotAt: snapshot?.takenAt ?? null,
       files: this.files(episode),
     };
@@ -170,7 +210,10 @@ export class PublishLegacyService {
     };
   }
 
-  private view(episode: PublishEpisode): LegacyPublishEpisode {
+  private view(
+    episode: PublishEpisode,
+    full = false,
+  ): LegacyPublishEpisode {
     const dir = this.dirOf(episode);
     const project = readProject(dir);
     const platforms = asRecord(project?.platforms);
@@ -189,9 +232,9 @@ export class PublishLegacyService {
           (metric.shares ?? 0);
       }
       const platform = asRecord(platforms[task.platform]);
-      return {
+      const base: LegacyPublishTask = {
         platform: task.platform,
-        name: NAMES[task.platform] ?? task.platform,
+        name: this.platformName(task.platform),
         state: task.state,
         stateCn: STATE_CN[task.state] ?? task.state,
         detail: task.detail,
@@ -213,6 +256,32 @@ export class PublishLegacyService {
         publishedTitle:
           task.publishedTitle ?? String(platform.published_title ?? ""),
       };
+      if (full) {
+        const tags = Array.isArray(platform.tags)
+          ? platform.tags
+          : Array.isArray(platform.topics)
+            ? platform.topics
+            : [];
+        const covers = Array.isArray(platform.covers)
+          ? platform.covers
+          : [];
+        base.copy = {
+          title: String(platform.title ?? platform.shortTitle ?? ""),
+          body: String(
+            platform.desc ??
+              platform.body ??
+              platform.text ??
+              platform.description ??
+              "",
+          ),
+          tags: tags.map(String),
+          covers: covers.map(String),
+        };
+        base.shot = fs.existsSync(
+          path.join(dir, "发布档案", `${task.platform}.jpg`),
+        );
+      }
+      return base;
     });
 
     const covers = Object.keys(asRecord(project?.covers));
@@ -240,13 +309,16 @@ export class PublishLegacyService {
     const publishAt = publishedTimes.length
       ? new Date(Math.min(...publishedTimes)).toISOString()
       : "";
+    const campaign =
+      (JSON.stringify(platforms).match(/utm_campaign=([\w-]+)/) ?? [])[1] ??
+      "";
 
     return {
       id: episode.id,
       episode: episode.episode,
       name: episode.name,
       short: shortName(episode.name),
-      nick: String(project?.nick ?? shortName(episode.name)),
+      nick: this.nickOf(episode),
       schedule: episode.schedule,
       publishAt,
       createdAt: episode.createdAt,
@@ -257,7 +329,113 @@ export class PublishLegacyService {
       tasks: legacyTasks,
       views,
       inter,
+      campaign,
+      siteOn: Boolean(this.config.get().site),
+      siteSalesOnly: Boolean(this.config.get().site?.salesOnly),
+      siteName: String(this.config.get().site?.name ?? ""),
+      platforms: this.platforms(),
     };
+  }
+
+  private platforms(): string[] {
+    const settings = this.config.get();
+    const disabled = new Set(settings.disabled ?? []);
+    const hasWechat = (settings.batches ?? [])
+      .flat()
+      .includes("wechat");
+    const site = settings.site;
+    return [
+      "bilibili",
+      "douyin",
+      "xhs",
+      "channels",
+      "wechat",
+      "youtube",
+      "x",
+      "instagram",
+      "threads",
+      "zsz",
+    ].filter(
+      (platform) =>
+        !disabled.has(platform) &&
+        (platform !== "wechat" || hasWechat) &&
+        (platform !== "zsz" || (Boolean(site) && !site?.salesOnly)),
+    );
+  }
+
+  private reviewsFor(
+    episode: PublishEpisode,
+    campaign: string,
+  ): LegacyPublishReview[] {
+    if (
+      !this.repo
+        .getTasks(episode.id)
+        .some((task) => task.state === "published")
+    )
+      return [];
+    const t0 = Date.parse(episode.schedule ?? episode.createdAt);
+    const now = Date.now();
+    return [1, 3, 7]
+      .filter((age) => now >= t0 + age * DAY || age === 1)
+      .map((age) => {
+        const review = this.reviewService.review(episode, age, {
+          campaign,
+          nickOf: (target) => this.nickOf(target),
+        });
+        return {
+          age,
+          partial: now < t0 + age * DAY,
+          views: review.cur.views,
+          ints: review.cur.ints,
+          rows: review.cur.rows.map((row) => ({
+            p: row.p,
+            views: row.m.views,
+            inter:
+              row.m.likes +
+              row.m.comments +
+              row.m.favorites +
+              row.m.shares,
+          })),
+          prev: review.prev
+            ? {
+                nick: review.prev.nick,
+                views: review.prev.views,
+                rows: review.prev.rows.map((row) => ({
+                  p: row.p,
+                  views: row.m.views,
+                })),
+              }
+            : null,
+          fans: review.fans.sum,
+          conv: review.conv,
+        };
+      });
+  }
+
+  private nickOf(episode: PublishEpisode): string {
+    const project = readProject(this.dirOf(episode));
+    return String(project?.nick ?? shortName(episode.name));
+  }
+
+  private platformName(platform: string): string {
+    if (platform === "zsz")
+      return String(this.config.get().site?.name ?? NAMES.zsz);
+    return NAMES[platform] ?? platform;
+  }
+
+  shot(
+    episodeId: string,
+    platform: string,
+  ): { file: string; mime: string } | null {
+    const episode = this.repo.getEpisode(episodeId);
+    if (!episode) return null;
+    const file = path.join(
+      this.dirOf(episode),
+      "发布档案",
+      `${path.basename(platform)}.jpg`,
+    );
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+    return { file, mime: "image/jpeg" };
   }
 
   private dirOf(episode: PublishEpisode): string {

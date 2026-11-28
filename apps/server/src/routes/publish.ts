@@ -7,6 +7,7 @@ import { HttpError, notFound } from "../http.js";
 
 const episodeParams = z.object({ id: z.string().min(1) });
 const coverQuery = z.object({ k: z.string().max(40).default("") });
+const shotQuery = z.object({ p: z.string().min(1).max(40) });
 const taskParams = z.object({
   id: z.string().min(1),
   platform: z.string().min(1),
@@ -61,6 +62,14 @@ export function registerPublishRoutes(
     const cover = ctx.publishLegacy.cover(id, k);
     if (!cover) return reply.status(404).send();
     return reply.type(cover.mime).send(fs.readFileSync(cover.file));
+  });
+
+  app.get("/api/publish/episodes/:id/shot", async (request, reply) => {
+    const { id } = parse(episodeParams, request.params);
+    const { p } = parse(shotQuery, request.query);
+    const shot = ctx.publishLegacy.shot(id, p);
+    if (!shot) return reply.status(404).send();
+    return reply.type(shot.mime).send(fs.readFileSync(shot.file));
   });
 
   app.get("/api/publish/legacy/overview", async () =>

@@ -52,6 +52,17 @@ export interface PublishFollower {
   collectedAt: string;
 }
 
+export interface PublishSample {
+  ts: string;
+  episodeId: string;
+  platform: string;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  favorites: number | null;
+  shares: number | null;
+}
+
 export interface PublishLog {
   id: number;
   ts: string;
@@ -151,6 +162,19 @@ function mapMetric(row: Row): PublishMetric {
     shares: asNumber(row.shares),
     extra: parseJson<Record<string, unknown>>(row.extra, {}),
     collectedAt: asString(row.collected_at),
+  };
+}
+
+function mapSample(row: Row): PublishSample {
+  return {
+    ts: asString(row.ts),
+    episodeId: asString(row.episode_id),
+    platform: asString(row.platform),
+    views: asNumber(row.views),
+    likes: asNumber(row.likes),
+    comments: asNumber(row.comments),
+    favorites: asNumber(row.favorites),
+    shares: asNumber(row.shares),
   };
 }
 
@@ -365,6 +389,92 @@ export class PublishRepository {
         )
         .all(limit) as Row[]
     ).map(mapMetric);
+  }
+
+  samplesForEpisode(episodeId: string, limit = 5000): PublishSample[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_samples WHERE episode_id=? ORDER BY ts LIMIT ?",
+        )
+        .all(episodeId, Math.min(Math.max(limit, 1), 20000)) as Row[]
+    ).map(mapSample);
+  }
+
+  sampleAt(
+    episodeId: string,
+    platform: string,
+    ts: string,
+  ): PublishSample | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM publish_samples
+          WHERE episode_id=? AND platform=? AND ts<=?
+          ORDER BY ts DESC LIMIT 1`,
+      )
+      .get(episodeId, platform, ts) as Row | undefined;
+    return row ? mapSample(row) : null;
+  }
+
+  metricAt(
+    episodeId: string,
+    platform: string,
+    day: string,
+  ): PublishMetric | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM publish_metrics
+          WHERE episode_id=? AND platform=? AND day<=?
+          ORDER BY day DESC LIMIT 1`,
+      )
+      .get(episodeId, platform, day) as Row | undefined;
+    return row ? mapMetric(row) : null;
+  }
+
+  followerAt(platform: string, day: string): PublishFollower | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM publish_followers
+          WHERE platform=? AND day<=?
+          ORDER BY day DESC LIMIT 1`,
+      )
+      .get(platform, day) as Row | undefined;
+    return row ? mapFollower(row) : null;
+  }
+
+  siteCampaign(name: string) {
+    const row = this.db
+      .prepare("SELECT * FROM publish_site_campaigns WHERE campaign=?")
+      .get(name) as Row | undefined;
+    if (!row) return null;
+    return {
+      campaign: asString(row.campaign),
+      sources: asString(row.sources),
+      reg: asNumber(row.reg),
+      vip: asNumber(row.vip),
+      orders: asNumber(row.orders),
+      revenue: asNumber(row.revenue),
+      updatedAt: asString(row.updated_at),
+    };
+  }
+
+  siteSum(fromDay: string, toDay: string, includeStart = false) {
+    const row = this.db
+      .prepare(
+        `SELECT SUM(reg) AS reg, SUM(vip) AS vip, SUM(orders) AS orders,
+                SUM(revenue) AS revenue, SUM(refund) AS refund
+         FROM publish_site_daily
+         WHERE day ${includeStart ? ">=" : ">"} ? AND day <= ?`,
+      )
+      .get(fromDay, toDay) as Row | undefined;
+    if (!row) return null;
+    return {
+      reg: asNumber(row.reg),
+      vip: asNumber(row.vip),
+      orders: asNumber(row.orders),
+      revenue: asNumber(row.revenue),
+      refund: asNumber(row.refund),
+    };
   }
 
   saveMetric(

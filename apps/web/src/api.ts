@@ -243,6 +243,13 @@ export interface ReviewSnapshot {
   createdAt: string;
 }
 
+export interface LegacyPublishCopy {
+  title: string;
+  body: string;
+  tags: string[];
+  covers: string[];
+}
+
 export interface LegacyPublishTask {
   platform: string;
   name: string;
@@ -262,6 +269,28 @@ export interface LegacyPublishTask {
   } | null;
   publishedAt: string;
   publishedTitle: string;
+  copy?: LegacyPublishCopy;
+  shot?: boolean;
+}
+
+export interface LegacyPublishReview {
+  age: number;
+  partial: boolean;
+  views: number;
+  ints: number;
+  rows: Array<{ p: string; views: number; inter: number }>;
+  prev: {
+    nick: string;
+    views: number;
+    rows: Array<{ p: string; views: number }>;
+  } | null;
+  fans: number;
+  conv: {
+    reg: number | null;
+    vip: number | null;
+    orders: number | null;
+    revenue: number | null;
+  } | null;
 }
 
 export interface LegacyPublishEpisode {
@@ -280,6 +309,45 @@ export interface LegacyPublishEpisode {
   tasks: LegacyPublishTask[];
   views: number;
   inter: number;
+  campaign: string;
+  siteOn: boolean;
+  siteSalesOnly: boolean;
+  siteName: string;
+  platforms: string[];
+}
+
+export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
+  logs: Array<{
+    id: number;
+    ts: string;
+    episodeId: string;
+    platform: string;
+    action: string;
+    result: string;
+  }>;
+  metrics: Array<{
+    day: string;
+    episodeId: string;
+    platform: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+  }>;
+  samples: Array<{
+    ts: string;
+    episodeId: string;
+    platform: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+  }>;
+  reviews: LegacyPublishReview[];
+  snapshotAt: string | null;
+  files: string[];
 }
 
 export interface ContentImportResult {
@@ -562,6 +630,26 @@ export const api = {
   publishLegacyOverview: () =>
     request<{ episodes: LegacyPublishEpisode[]; now: string }>(
       "/api/publish/legacy/overview",
+    ),
+  publishLegacyEpisode: (id: string) =>
+    request<LegacyPublishEpisodeDetail>(
+      `/api/publish/legacy/episodes/${encodeURIComponent(id)}`,
+    ),
+  updatePublishTask: (
+    episodeId: string,
+    platform: string,
+    patch: {
+      state: string;
+      detail?: string;
+      url?: string | null;
+      tabId?: number | null;
+      publishedAt?: string | null;
+      publishedTitle?: string | null;
+    },
+  ) =>
+    request<LegacyPublishTask>(
+      `/api/publish/episodes/${encodeURIComponent(episodeId)}/tasks/${encodeURIComponent(platform)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
     ),
 
   jobs: (personaId: string, status?: string) => {

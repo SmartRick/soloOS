@@ -24,12 +24,21 @@ it("reconstructs the legacy episode shape and serves project covers", () => {
       durationSec: 62,
       covers: { "4x3": "cover.jpg" },
       platforms: {
-        xhs: { published_at: "2026-11-28 20:00", published_title: "平台标题" },
+        xhs: {
+          title: "平台标题",
+          desc: "平台正文",
+          tags: ["标签"],
+          published_at: "2026-11-28 20:00",
+          published_title: "平台标题",
+          url: "https://example.com/p/1?utm_campaign=test-campaign",
+        },
       },
     }),
   );
   fs.writeFileSync(path.join(project, "cover.jpg"), Buffer.from("cover"));
   fs.writeFileSync(path.join(project, "发布素材.md"), "素材");
+  fs.mkdirSync(path.join(project, "发布档案"), { recursive: true });
+  fs.writeFileSync(path.join(project, "发布档案", "xhs.jpg"), "shot");
 
   const db = openDatabase(":memory:");
   const repo = new PublishRepository(db);
@@ -65,7 +74,12 @@ it("reconstructs the legacy episode shape and serves project covers", () => {
     durationSec: 62,
     views: 1200,
     inter: 106,
+    campaign: "test-campaign",
+    siteOn: false,
   });
+  expect(overview.episodes[0]?.platforms).toContain("bilibili");
+  expect(overview.episodes[0]?.platforms).not.toContain("zsz");
+  expect(overview.episodes[0]?.platforms).not.toContain("wechat");
   expect(overview.episodes[0]?.coverVer).toBeTruthy();
   expect(overview.episodes[0]?.tasks[0]).toMatchObject({
     platform: "xhs",
@@ -76,6 +90,21 @@ it("reconstructs the legacy episode shape and serves project covers", () => {
   const cover = legacy.cover("ep-1", "4x3");
   expect(cover?.mime).toBe("image/jpeg");
   expect(fs.readFileSync(cover!.file).toString()).toBe("cover");
-  expect(legacy.episode("ep-1")?.files).toContain("发布素材.md");
+  const shot = legacy.shot("ep-1", "xhs");
+  expect(shot?.mime).toBe("image/jpeg");
+  expect(fs.readFileSync(shot!.file).toString()).toBe("shot");
+  expect(legacy.shot("ep-1", "bilibili")).toBeNull();
+  const detail = legacy.episode("ep-1");
+  expect(detail?.files).toContain("发布素材.md");
+  expect(detail?.tasks[0]).toMatchObject({
+    shot: true,
+    copy: {
+      title: "平台标题",
+      body: "平台正文",
+      tags: ["标签"],
+    },
+  });
+  expect(detail?.samples).toHaveLength(1);
+  expect(detail?.reviews?.[0]).toMatchObject({ age: 1, partial: true });
   db.close();
 });
