@@ -2,7 +2,7 @@
 
 2026-11-26 用户明确授权重做「新增情报页」的专业 UI 和易用性，要求更密集的情报卡片、弹窗表单、更丰富的对标资料、统一灵感/选题心智、Agent 图标操作。该授权仅覆盖新 React 情报页面；原运营视图继续直接复用原模板与样式。此前禁止擅自重写原样式的纠正继续有效。
 
-- 新样式位于 apps/web/src/styles/workspace.css；AppShell 的 app-intelligence 类限定布局。原 src/web/、OriginalOperationsPage、operations-document 本轮没有修改。
+- 新样式位于 apps/web/src/styles/workspace.css；AppShell 的 app-intelligence 类限定布局。旧 `src/web/`、`OriginalOperationsPage`、operations-document 已随迁移删除，运营页 1:1 基线改在 `apps/web/src/styles/legacy/`。
 - 内容库统一保存来源与用户草稿。重复收藏不能重置草稿、阶段或归档状态。推荐重新计算必须保留已有 ID 与收藏/忽略反馈，并清理未处理的过期候选。
 - 对标与内容详情 API、新内容库读写 API 按 persona 校验归属。原全局数据存档应明确标为共享，不可假装随画像隔离。
 - 侧栏在中等窗口可收起，手机是抽屉；Agent 历史列表默认在手机收起。检查页面根滚动宽高，不能只看截图。
