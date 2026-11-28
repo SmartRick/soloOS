@@ -321,4 +321,118 @@ CREATE TABLE IF NOT EXISTS conversations (
 );
 CREATE INDEX IF NOT EXISTS conversations_persona_updated ON conversations(persona_id, updated_at DESC);
 ` },
+  { version: 3, name: "library-drafts-folders", sql: `
+ALTER TABLE library_items ADD COLUMN body TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE library_items ADD COLUMN folder_id INTEGER;
+ALTER TABLE library_items ADD COLUMN cover_url TEXT NOT NULL DEFAULT '';
+UPDATE library_items SET status = 'saved' WHERE status = 'inbox';
+UPDATE library_items SET status = 'scripting' WHERE status = 'selected';
+UPDATE library_items SET cover_url = COALESCE((
+  SELECT p.cover_url FROM posts p
+  WHERE p.platform = library_items.platform AND p.post_id = library_items.post_id
+), '') WHERE cover_url = '' AND post_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS library_folders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE,
+  UNIQUE (persona_id, name)
+);
+CREATE INDEX IF NOT EXISTS library_folders_persona ON library_folders(persona_id, name);
+
+CREATE TABLE IF NOT EXISTS library_item_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  angle TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'saved',
+  tags TEXT NOT NULL DEFAULT '[]',
+  folder_id INTEGER,
+  source TEXT NOT NULL DEFAULT 'user',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (item_id) REFERENCES library_items(id) ON DELETE CASCADE,
+  UNIQUE (item_id, revision)
+);
+CREATE INDEX IF NOT EXISTS library_versions_item ON library_item_versions(item_id, revision DESC);
+` },
+  { version: 4, name: "repair-library-source-metadata", sql: `
+UPDATE library_items SET status = 'saved' WHERE status = 'inbox';
+UPDATE library_items SET status = 'scripting' WHERE status = 'selected';
+UPDATE library_items SET cover_url = COALESCE((
+  SELECT p.cover_url FROM posts p
+  WHERE p.platform = library_items.platform AND p.post_id = library_items.post_id
+), '') WHERE cover_url = '' AND post_id IS NOT NULL;
+` },
+  { version: 5, name: "job-execution-state", sql: `
+ALTER TABLE jobs ADD COLUMN persona_id TEXT;
+ALTER TABLE jobs ADD COLUMN result_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN finished_at TEXT;
+CREATE INDEX IF NOT EXISTS jobs_persona_status ON jobs(persona_id, status, created_at DESC);
+` },
+  { version: 6, name: "local-assets-and-author-snapshots", sql: `
+ALTER TABLE post_authors ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE own_accounts ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS author_snapshots (
+  day TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  followers INTEGER,
+  posts_count INTEGER,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (day, platform, author_id)
+);
+CREATE INDEX IF NOT EXISTS author_snapshots_author ON author_snapshots(platform, author_id, day DESC);
+
+CREATE TABLE IF NOT EXISTS chat_attachments (
+  id TEXT PRIMARY KEY,
+  persona_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL DEFAULT '',
+  bytes INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_attachments_conversation ON chat_attachments(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS chat_attachments_persona ON chat_attachments(persona_id, created_at DESC);
+` },
+  { version: 7, name: "persona-schedules-and-reviews", sql: `
+CREATE TABLE IF NOT EXISTS persona_schedules (
+  persona_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  intel_time TEXT NOT NULL DEFAULT '08:30',
+  review_time TEXT NOT NULL DEFAULT '21:00',
+  timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+  platforms TEXT NOT NULL DEFAULT '["douyin","xiaohongshu"]',
+  last_intel_day TEXT,
+  last_review_day TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS review_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'daily',
+  summary TEXT NOT NULL DEFAULT '',
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE (persona_id, day, kind),
+  FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS review_snapshots_persona ON review_snapshots(persona_id, day DESC);
+` },
 ];

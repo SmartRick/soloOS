@@ -32,6 +32,64 @@ export function postsCapability(platform: Platform): string {
   return platform === "xiaohongshu" ? capabilityFor(platform, "users.notes.list") : capabilityFor(platform, "users.videos.list");
 }
 
+export function transcriptCapability(platform: Platform): string | null {
+  switch (platform) {
+    case "xiaohongshu":
+      return "xiaohongshu.videos.transcript.get";
+    case "douyin":
+      return "douyin.videos.transcript.get";
+    case "bilibili":
+      return "bilibili.videos.transcript.get";
+    case "kuaishou":
+      return "kuaishou.videos.transcript.get";
+    case "youtube":
+      return "youtube.videos.transcript.get";
+    case "channels":
+      return "wechat_channels.videos.transcript.get";
+    case "instagram":
+      return "instagram.posts.transcript.get";
+    case "x":
+      return "x.posts.transcript.get";
+    case "threads":
+      return null;
+  }
+}
+
+export function postDetailCapability(platform: Platform): string {
+  return platform === "xiaohongshu"
+    ? capabilityFor(platform, "notes.get")
+    : capabilityFor(platform, "videos.get");
+}
+
+export function looksLikeProfileUrl(platform: Platform, value: string): boolean {
+  const url = value.toLowerCase();
+  switch (platform) {
+    case "xiaohongshu":
+      return url.includes("/user/profile/") || url.includes("/user/");
+    case "douyin":
+      return url.includes("/user/");
+    case "bilibili":
+      return url.includes("/space/") || url.includes("space.bilibili.com");
+    case "kuaishou":
+      return url.includes("/profile/");
+    case "youtube":
+      return url.includes("/@") || url.includes("/channel/") || url.includes("/c/");
+    case "x":
+      return /x\.com\/[a-z0-9_]{1,30}\/?$/i.test(url) || /twitter\.com\/[a-z0-9_]{1,30}\/?$/i.test(url);
+    case "instagram":
+      return /instagram\.com\/[a-z0-9_.]{1,40}\/?$/i.test(url);
+    case "threads":
+      return /threads\.(com|net)\/@[a-z0-9_.]{1,40}\/?$/i.test(url);
+    case "channels":
+      return false;
+  }
+}
+
+export function firstHttpUrl(value: string): string {
+  const match = value.match(/https?:\/\/[^\s，。；、"'<>）)]+/i);
+  return match?.[0] ?? value.trim();
+}
+
 export function postUrl(platform: Platform, postId: string): string {
   switch (platform) {
     case "xiaohongshu":
@@ -54,6 +112,7 @@ export function normalizeAuthor(platform: Platform, account: DataXAccount): Post
     name: account.name ?? account.username ?? account.id,
     handle: account.username ?? "",
     bio: account.bio ?? "",
+    avatarUrl: account.avatar_url ?? "",
     followers: account.metrics?.followers ?? null,
     following: account.metrics?.following ?? null,
     postsCount: account.metrics?.posts ?? null,

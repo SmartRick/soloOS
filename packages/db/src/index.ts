@@ -9,3 +9,7 @@ export * from "./library.js";
 export * from "./insights.js";
 export * from "./agent-runs.js";
 export * from "./recommendations.js";
+export * from "./jobs.js";
+export * from "./chat-attachments.js";
+export * from "./schedules.js";
+export * from "./content-analysis.js";

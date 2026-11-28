@@ -1,4 +1,11 @@
-import type { LibraryItem, LibraryItemInput, Platform } from "@maitian/shared";
+import type {
+  LibraryFolder,
+  LibraryItem,
+  LibraryItemInput,
+  LibraryStatus,
+  LibraryVersion,
+  Platform,
+} from "@maitian/shared";
 import {
   asNumber,
   asString,
@@ -8,14 +15,33 @@ import {
   type Row,
 } from "./helpers.js";
 
+export class LibraryRevisionConflictError extends Error {
+  constructor(
+    readonly itemId: number,
+    readonly expected: number,
+    readonly actual: number,
+  ) {
+    super(`内容已在其他位置更新（期望版本 ${expected}，当前版本 ${actual}）`);
+    this.name = "LibraryRevisionConflictError";
+  }
+}
+
+function normalizeStatus(value: unknown): LibraryStatus {
+  const status = asString(value, "saved");
+  if (status === "inbox") return "saved";
+  if (status === "selected") return "scripting";
+  return status as LibraryStatus;
+}
+
 function mapItem(row: Row): LibraryItem {
   return {
     id: Number(row.id),
     personaId: asString(row.persona_id),
     kind: asString(row.kind, "inspiration") as LibraryItem["kind"],
-    status: asString(row.status, "saved") as LibraryItem["status"],
+    status: normalizeStatus(row.status),
     title: asString(row.title),
     angle: asString(row.angle),
+    body: asString(row.body),
     notes: asString(row.notes),
     tags: parseJson<string[]>(row.tags, []),
     platform:
@@ -24,40 +50,63 @@ function mapItem(row: Row): LibraryItem {
         : (asString(row.platform) as LibraryItem["platform"]),
     postId: row.post_id == null ? null : asString(row.post_id),
     episodeId: row.episode_id == null ? null : asString(row.episode_id),
+    folderId: asNumber(row.folder_id),
+    coverUrl: asString(row.cover_url),
+    revision: Number(row.revision ?? 0),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapFolder(row: Row): LibraryFolder {
+  return {
+    id: Number(row.id),
+    personaId: asString(row.persona_id),
+    name: asString(row.name),
+    color: asString(row.color),
+    itemCount: Number(row.item_count ?? 0),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapVersion(row: Row): LibraryVersion {
+  return {
+    id: Number(row.id),
+    itemId: Number(row.item_id),
+    revision: Number(row.revision),
+    title: asString(row.title),
+    angle: asString(row.angle),
+    body: asString(row.body),
+    notes: asString(row.notes),
+    status: normalizeStatus(row.status),
+    tags: parseJson<string[]>(row.tags, []),
+    folderId: asNumber(row.folder_id),
+    source: asString(row.source, "user"),
+    createdAt: asString(row.created_at),
   };
 }
 
 export class LibraryRepository {
   constructor(private readonly db: DB) {}
 
-  create(input: LibraryItemInput): LibraryItem {
+  create(input: LibraryItemInput & { coverUrl?: string }): LibraryItem {
     if (input.platform && input.postId) {
       const existing = this.findBySource(
         input.personaId,
         input.platform,
         input.postId,
       );
-      if (existing) {
-        if (
-          input.kind === "topic" &&
-          existing.kind === "inspiration" &&
-          ["inbox", "saved"].includes(existing.status)
-        )
-          return this.update(existing.id, { status: "selected" })!;
-        return existing;
-      }
+      // Re-importing a source must never reset the user's work.
+      if (existing) return existing;
     }
+    const folderId = this.checkedFolderId(input.personaId, input.folderId);
     const now = nowIso();
-    this.db
+    const result = this.db
       .prepare(
         `INSERT INTO library_items
-          (persona_id, kind, status, title, angle, notes, tags, platform, post_id, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(persona_id, platform, post_id) WHERE post_id IS NOT NULL DO UPDATE SET
-           kind=excluded.kind, status=excluded.status, title=excluded.title, angle=excluded.angle,
-           notes=excluded.notes, tags=excluded.tags, updated_at=excluded.updated_at`,
+          (persona_id, kind, status, title, angle, body, notes, tags, platform, post_id, folder_id, cover_url, revision, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.personaId,
@@ -65,23 +114,20 @@ export class LibraryRepository {
         input.status,
         input.title,
         input.angle,
+        input.body,
         input.notes,
         JSON.stringify(input.tags),
         input.platform ?? null,
         input.postId ?? null,
+        folderId,
+        input.coverUrl ?? "",
+        0,
         now,
         now,
       );
-    const row = this.db
-      .prepare(
-        `SELECT * FROM library_items WHERE persona_id=? AND COALESCE(platform,'')=COALESCE(?,'')
-         AND COALESCE(post_id,'')=COALESCE(?,'') ORDER BY id DESC LIMIT 1`,
-      )
-      .get(input.personaId, input.platform ?? null, input.postId ?? null) as
-      | Row
-      | undefined;
-    if (!row) throw new Error("library item insert failed");
-    return mapItem(row);
+    const id = Number(result.lastInsertRowid);
+    this.snapshot(id, 0, "create");
+    return this.get(id) as LibraryItem;
   }
 
   list(personaId: string, status?: string, kind?: string): LibraryItem[] {
@@ -107,40 +153,82 @@ export class LibraryRepository {
   update(
     id: number,
     patch: {
-      status?: string;
+      status?: LibraryStatus;
       title?: string;
       angle?: string;
+      body?: string;
       notes?: string;
       tags?: string[];
       episodeId?: string;
       platform?: Platform | null;
+      folderId?: number | null;
+      coverUrl?: string;
     },
+    options: { expectedRevision?: number; source?: string } = {},
   ): LibraryItem | null {
     const row = this.db
       .prepare("SELECT * FROM library_items WHERE id=?")
       .get(id) as Row | undefined;
     if (!row) return null;
-    this.db
+    const current = mapItem(row);
+    if (
+      options.expectedRevision !== undefined &&
+      options.expectedRevision !== current.revision
+    ) {
+      throw new LibraryRevisionConflictError(
+        id,
+        options.expectedRevision,
+        current.revision,
+      );
+    }
+    const folderId =
+      patch.folderId === undefined
+        ? undefined
+        : this.checkedFolderId(current.personaId, patch.folderId);
+    const nextRevision = current.revision + 1;
+    const updated = this.db
       .prepare(
-        `UPDATE library_items SET kind=CASE WHEN ? IN ('selected','scripting','used') THEN 'topic' ELSE kind END, status=COALESCE(?,status), title=COALESCE(?,title), angle=COALESCE(?,angle),
-         notes=COALESCE(?,notes), tags=COALESCE(?,tags), episode_id=COALESCE(?,episode_id), platform=CASE WHEN ? THEN ? ELSE platform END, updated_at=? WHERE id=?`,
+        `UPDATE library_items SET
+           kind=CASE WHEN ? IN ('scripting','used') THEN 'topic' ELSE kind END,
+           status=COALESCE(?,status), title=COALESCE(?,title), angle=COALESCE(?,angle),
+           body=COALESCE(?,body), notes=COALESCE(?,notes), tags=COALESCE(?,tags),
+           episode_id=COALESCE(?,episode_id),
+           platform=CASE WHEN ? THEN ? ELSE platform END,
+           folder_id=CASE WHEN ? THEN ? ELSE folder_id END,
+           cover_url=CASE WHEN ? THEN ? ELSE cover_url END,
+           revision=revision+1, updated_at=?
+         WHERE id=? AND revision=?`,
       )
       .run(
         patch.status ?? null,
         patch.status ?? null,
         patch.title ?? null,
         patch.angle ?? null,
+        patch.body ?? null,
         patch.notes ?? null,
         patch.tags ? JSON.stringify(patch.tags) : null,
         patch.episodeId ?? null,
         patch.platform !== undefined && row.post_id == null ? 1 : 0,
         patch.platform ?? null,
+        folderId !== undefined ? 1 : 0,
+        folderId ?? null,
+        patch.coverUrl !== undefined ? 1 : 0,
+        patch.coverUrl ?? null,
         nowIso(),
         id,
+        current.revision,
       );
-    return mapItem(
-      this.db.prepare("SELECT * FROM library_items WHERE id=?").get(id) as Row,
-    );
+    if (Number(updated.changes) === 0) {
+      const latest = this.get(id);
+      throw new LibraryRevisionConflictError(
+        id,
+        current.revision,
+        latest?.revision ?? current.revision + 1,
+      );
+    }
+    this.snapshot(id, nextRevision, options.source ?? "user");
+    this.pruneVersions(id);
+    return this.get(id);
   }
 
   get(id: number): LibraryItem | null {
@@ -161,5 +249,152 @@ export class LibraryRepository {
       )
       .get(personaId, platform, postId) as Row | undefined;
     return row ? mapItem(row) : null;
+  }
+
+  listVersions(itemId: number, limit = 50): LibraryVersion[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM library_item_versions WHERE item_id=? ORDER BY revision DESC LIMIT ?",
+        )
+        .all(itemId, Math.min(Math.max(limit, 1), 200)) as Row[]
+    ).map(mapVersion);
+  }
+
+  version(itemId: number, versionId: number): LibraryVersion | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM library_item_versions WHERE item_id=? AND id=?",
+      )
+      .get(itemId, versionId) as Row | undefined;
+    return row ? mapVersion(row) : null;
+  }
+
+  restore(itemId: number, versionId: number): LibraryItem | null {
+    const version = this.version(itemId, versionId);
+    if (!version) return null;
+    return this.update(
+      itemId,
+      {
+        title: version.title,
+        angle: version.angle,
+        body: version.body,
+        notes: version.notes,
+        status: version.status,
+        tags: version.tags,
+        folderId: version.folderId,
+      },
+      { source: "restore" },
+    );
+  }
+
+  listFolders(personaId: string): LibraryFolder[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id) AS item_count
+           FROM library_folders f WHERE f.persona_id=? ORDER BY f.name`,
+        )
+        .all(personaId) as Row[]
+    ).map(mapFolder);
+  }
+
+  getFolder(id: number): LibraryFolder | null {
+    const row = this.db
+      .prepare(
+        `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id) AS item_count
+         FROM library_folders f WHERE f.id=?`,
+      )
+      .get(id) as Row | undefined;
+    return row ? mapFolder(row) : null;
+  }
+
+  findFolderByName(personaId: string, name: string): LibraryFolder | null {
+    const row = this.db
+      .prepare("SELECT * FROM library_folders WHERE persona_id=? AND name=?")
+      .get(personaId, name.trim()) as Row | undefined;
+    return row ? mapFolder(row) : null;
+  }
+
+  createFolder(personaId: string, name: string, color = ""): LibraryFolder {
+    const now = nowIso();
+    const result = this.db
+      .prepare(
+        "INSERT INTO library_folders (persona_id,name,color,created_at,updated_at) VALUES (?,?,?,?,?)",
+      )
+      .run(personaId, name.trim(), color, now, now);
+    return this.getFolder(Number(result.lastInsertRowid)) as LibraryFolder;
+  }
+
+  updateFolder(
+    id: number,
+    patch: { name?: string; color?: string },
+  ): LibraryFolder | null {
+    this.db
+      .prepare(
+        "UPDATE library_folders SET name=COALESCE(?,name), color=COALESCE(?,color), updated_at=? WHERE id=?",
+      )
+      .run(patch.name ?? null, patch.color ?? null, nowIso(), id);
+    return this.getFolder(id);
+  }
+
+  deleteFolder(id: number): void {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE library_items SET folder_id=NULL WHERE folder_id=?").run(id);
+      this.db.prepare("DELETE FROM library_folders WHERE id=?").run(id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private checkedFolderId(
+    personaId: string,
+    folderId: number | null | undefined,
+  ): number | null {
+    if (folderId == null) return null;
+    const folder = this.getFolder(folderId);
+    if (!folder || folder.personaId !== personaId)
+      throw new Error("文件夹不存在或不属于当前画像");
+    return folderId;
+  }
+
+  private snapshot(itemId: number, revision: number, source: string): void {
+    const row = this.db
+      .prepare("SELECT * FROM library_items WHERE id=?")
+      .get(itemId) as Row | undefined;
+    if (!row) return;
+    const item = mapItem(row);
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO library_item_versions
+          (item_id,revision,title,angle,body,notes,status,tags,folder_id,source,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        item.id,
+        revision,
+        item.title,
+        item.angle,
+        item.body,
+        item.notes,
+        item.status,
+        JSON.stringify(item.tags),
+        item.folderId,
+        source,
+        nowIso(),
+      );
+  }
+
+  private pruneVersions(itemId: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM library_item_versions WHERE item_id=? AND id NOT IN (
+           SELECT id FROM library_item_versions WHERE item_id=? ORDER BY revision DESC LIMIT 50
+         )`,
+      )
+      .run(itemId, itemId);
   }
 }

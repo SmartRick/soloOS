@@ -1,4 +1,10 @@
 import type { Platform, Post, PostAuthor, PostMetrics } from "@maitian/shared";
+
+function beijingDay(): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    new Date(),
+  );
+}
 import {
   asNumber,
   asString,
@@ -57,11 +63,11 @@ export class AuthorRepository {
     this.db
       .prepare(
         `INSERT INTO post_authors
-          (platform, author_id, name, handle, bio, followers, following, posts_count, tier, url, raw_json, last_synced_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+          (platform, author_id, name, handle, bio, avatar_url, followers, following, posts_count, tier, url, raw_json, last_synced_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(platform, author_id) DO UPDATE SET
            name=excluded.name, handle=excluded.handle, bio=excluded.bio,
-           followers=excluded.followers, following=excluded.following,
+           avatar_url=excluded.avatar_url, followers=excluded.followers, following=excluded.following,
            posts_count=excluded.posts_count, tier=excluded.tier, url=excluded.url,
            raw_json=excluded.raw_json, last_synced_at=excluded.last_synced_at`,
       )
@@ -71,6 +77,7 @@ export class AuthorRepository {
         author.name,
         author.handle,
         author.bio,
+        author.avatarUrl ?? "",
         author.followers,
         author.following,
         author.postsCount,
@@ -79,6 +86,14 @@ export class AuthorRepository {
         JSON.stringify(raw),
         author.lastSyncedAt ?? nowIso(),
       );
+  }
+
+  setAvatar(platform: Platform, authorId: string, avatarUrl: string): void {
+    this.db
+      .prepare(
+        "UPDATE post_authors SET avatar_url=? WHERE platform=? AND author_id=?",
+      )
+      .run(avatarUrl, platform, authorId);
   }
 
   get(platform: Platform, authorId: string): PostAuthor | null {
@@ -92,6 +107,7 @@ export class AuthorRepository {
       name: asString(row.name),
       handle: asString(row.handle),
       bio: asString(row.bio),
+      avatarUrl: asString(row.avatar_url),
       followers: asNumber(row.followers),
       following: asNumber(row.following),
       postsCount: asNumber(row.posts_count),
@@ -100,6 +116,36 @@ export class AuthorRepository {
       lastSyncedAt:
         row.last_synced_at == null ? null : asString(row.last_synced_at),
     };
+  }
+
+  recordSnapshot(author: PostAuthor, day = beijingDay()): void {
+    this.db
+      .prepare(
+        `INSERT INTO author_snapshots
+          (day, platform, author_id, followers, posts_count, recorded_at)
+         VALUES (?,?,?,?,?,?)
+         ON CONFLICT(day, platform, author_id) DO UPDATE SET
+           followers=excluded.followers, posts_count=excluded.posts_count, recorded_at=excluded.recorded_at`,
+      )
+      .run(
+        day,
+        author.platform,
+        author.authorId,
+        author.followers,
+        author.postsCount,
+        nowIso(),
+      );
+  }
+
+  snapshots(platform: Platform, authorId: string, days = 30) {
+    return this.db
+      .prepare(
+        `SELECT day, followers, posts_count AS postsCount, recorded_at AS recordedAt
+         FROM author_snapshots WHERE platform=? AND author_id=?
+         ORDER BY day DESC LIMIT ?`,
+      )
+      .all(platform, authorId, Math.min(Math.max(days, 1), 365))
+      .reverse();
   }
 }
 
@@ -143,6 +189,42 @@ export class PostRepository {
       );
   }
 
+  recordSnapshot(
+    post: Omit<Post, "firstSeenAt" | "lastSeenAt">,
+    day = beijingDay(),
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO post_snapshots
+          (day, platform, post_id, views, likes, comments, favorites, shares)
+         VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(day, platform, post_id) DO UPDATE SET
+           views=excluded.views, likes=excluded.likes, comments=excluded.comments,
+           favorites=excluded.favorites, shares=excluded.shares`,
+      )
+      .run(
+        day,
+        post.platform,
+        post.postId,
+        post.metrics.views,
+        post.metrics.likes,
+        post.metrics.comments,
+        post.metrics.favorites,
+        post.metrics.shares,
+      );
+  }
+
+  snapshots(platform: Platform, postId: string, days = 30) {
+    return this.db
+      .prepare(
+        `SELECT day, views, likes, comments, favorites, shares
+         FROM post_snapshots WHERE platform=? AND post_id=?
+         ORDER BY day DESC LIMIT ?`,
+      )
+      .all(platform, postId, Math.min(Math.max(days, 1), 365))
+      .reverse();
+  }
+
   addMetrics(
     platform: Platform,
     postId: string,
@@ -166,6 +248,12 @@ export class PostRepository {
         metrics.shares,
         "{}",
       );
+  }
+
+  setCover(platform: Platform, postId: string, coverUrl: string): void {
+    this.db
+      .prepare("UPDATE posts SET cover_url=? WHERE platform=? AND post_id=?")
+      .run(coverUrl, platform, postId);
   }
 
   get(platform: Platform, postId: string): Post | null {

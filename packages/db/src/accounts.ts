@@ -18,6 +18,7 @@ function mapAccount(row: Row): OwnAccount {
     chromePort: asNumber(row.chrome_port),
     chromeProfile:
       row.chrome_profile == null ? null : asString(row.chrome_profile),
+    avatarUrl: asString(row.avatar_url),
     enabled: asBoolean(row.enabled),
     createdAt: asString(row.created_at),
   };

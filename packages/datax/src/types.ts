@@ -108,6 +108,30 @@ export interface DataXMediaFile {
   live?: { url?: string; duration?: number } | null;
 }
 
+export interface DataXTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string | number | null;
+  words?: Array<{ start: number; end: number; text: string }>;
+}
+
+export interface DataXTranscript {
+  post_id: string;
+  status: "done" | "pending" | "processing" | string;
+  job?: string | null;
+  retry_after_seconds?: number | null;
+  text?: string;
+  segments?: DataXTranscriptSegment[];
+  duration?: number | null;
+  post?: DataXPost;
+  ext?: {
+    source?: string;
+    srt?: string;
+    charged_in?: string;
+  };
+}
+
 export interface DataXMedia {
   post_id: string;
   type: string;

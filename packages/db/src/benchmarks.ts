@@ -12,6 +12,7 @@ import {
 export interface BenchmarkWithAuthor extends BenchmarkAccount {
   authorFollowers: number | null;
   authorTier: string;
+  authorAvatar: string;
   postCount: number;
 }
 
@@ -34,6 +35,7 @@ function mapBenchmark(row: Row): BenchmarkWithAuthor {
     createdAt: asString(row.created_at),
     authorFollowers: asNumber(row.author_followers),
     authorTier: asString(row.author_tier, "unknown"),
+    authorAvatar: asString(row.author_avatar),
     postCount: Number(row.post_count ?? 0),
   };
 }
@@ -45,6 +47,7 @@ export class BenchmarkRepository {
     const rows = this.db
       .prepare(
         `SELECT b.*, a.followers AS author_followers, a.tier AS author_tier,
+          a.avatar_url AS author_avatar,
           (SELECT COUNT(*) FROM posts p WHERE p.platform = b.platform AND p.author_id = b.author_id) AS post_count
          FROM benchmark_accounts b
          LEFT JOIN post_authors a ON a.platform = b.platform AND a.author_id = b.author_id
@@ -67,6 +70,7 @@ export class BenchmarkRepository {
     const row = this.db
       .prepare(
         `SELECT b.*, a.followers AS author_followers, a.tier AS author_tier,
+          a.avatar_url AS author_avatar,
           (SELECT COUNT(*) FROM posts p WHERE p.platform = b.platform AND p.author_id = b.author_id) AS post_count
          FROM benchmark_accounts b
          LEFT JOIN post_authors a ON a.platform = b.platform AND a.author_id = b.author_id

@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-export interface ConversationMessage { id: string; role: "user" | "assistant"; content: string; createdAt: string }
+export interface ConversationMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  images?: string[];
+  createdAt: string;
+}
 export interface ConversationSummary { id: string; personaId: string; title: string; revision: number; createdAt: string; updatedAt: string }
 export interface Conversation extends ConversationSummary { messages: ConversationMessage[] }
 
@@ -108,6 +114,7 @@ export interface OwnAccount {
   uid: string;
   chromePort: number | null;
   chromeProfile: string | null;
+  avatarUrl: string;
   enabled: boolean;
   createdAt: string;
 }
@@ -151,6 +158,7 @@ export interface PostAuthor {
   name: string;
   handle: string;
   bio: string;
+  avatarUrl: string;
   followers: number | null;
   following: number | null;
   postsCount: number | null;
@@ -207,32 +215,93 @@ export interface Recommendation {
   createdAt: string;
 }
 
+export const LIBRARY_STATUSES = ["saved", "scripting", "used", "archived"] as const;
+export type LibraryStatus = (typeof LIBRARY_STATUSES)[number];
+
 export const libraryItemInputSchema = z.object({
   personaId: z.string().min(1),
   kind: z.enum(["inspiration", "topic"]).default("inspiration"),
-  status: z.enum(["inbox", "saved", "selected", "scripting", "used", "archived"]).default("saved"),
+  status: z.enum(["saved", "scripting", "used", "archived"]).default("saved"),
   title: z.string().trim().max(200).default(""),
   angle: z.string().trim().max(1000).default(""),
-  notes: z.string().trim().max(30000).default(""),
+  body: z.string().max(200000).default(""),
+  notes: z.string().max(200000).default(""),
   tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
   platform: platformSchema.optional(),
   postId: z.string().trim().max(200).optional(),
+  folderId: z.number().int().positive().nullable().optional(),
 });
 
 export type LibraryItemInput = z.infer<typeof libraryItemInputSchema>;
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string | number | null;
+}
+
+export interface ContentAnalysis {
+  id: number;
+  platform: Platform;
+  postId: string;
+  version: string;
+  model: string;
+  transcript: string;
+  srt: string;
+  features: Record<string, unknown>;
+  analysis: Record<string, unknown>;
+  confidence: number | null;
+  createdAt: string;
+}
+
+export interface LibraryFolder {
+  id: number;
+  personaId: string;
+  name: string;
+  color: string;
+  itemCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const libraryFolderInputSchema = z.object({
+  personaId: z.string().min(1),
+  name: z.string().trim().min(1).max(40),
+  color: z.string().trim().max(20).default(""),
+});
+
+export interface LibraryVersion {
+  id: number;
+  itemId: number;
+  revision: number;
+  title: string;
+  angle: string;
+  body: string;
+  notes: string;
+  status: LibraryStatus;
+  tags: string[];
+  folderId: number | null;
+  source: string;
+  createdAt: string;
+}
 
 export interface LibraryItem {
   id: number;
   personaId: string;
   kind: "inspiration" | "topic";
-  status: "inbox" | "saved" | "selected" | "scripting" | "used" | "archived";
+  status: LibraryStatus;
   title: string;
   angle: string;
+  body: string;
   notes: string;
   tags: string[];
   platform: Platform | null;
   postId: string | null;
   episodeId: string | null;
+  folderId: number | null;
+  coverUrl: string;
+  revision: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -275,3 +344,5 @@ export function median(values: number[]): number {
   }
   return sorted[mid] ?? 0;
 }
+
+export * from "./metrics.js";
