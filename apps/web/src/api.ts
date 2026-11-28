@@ -3,6 +3,8 @@ import type {
   LibraryFolder,
   ContentAnalysis,
   LibraryItem,
+  LibraryProposal,
+  LibraryProposalStatus,
   LibraryVersion,
   OwnAccount,
   Persona,
@@ -446,6 +448,42 @@ export const api = {
   libraryVersions: (personaId: string, id: number) =>
     request<{ items: LibraryVersion[] }>(
       `/api/personas/${encodeURIComponent(personaId)}/library/${id}/versions`,
+    ),
+  libraryProposals: (personaId: string, status?: LibraryProposalStatus) => {
+    const search = new URLSearchParams();
+    if (status) search.set("status", status);
+    return request<{ items: LibraryProposal[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-proposals?${search.toString()}`,
+    );
+  },
+  libraryItemProposals: (
+    personaId: string,
+    itemId: number,
+    status?: LibraryProposalStatus,
+  ) => {
+    const search = new URLSearchParams();
+    if (status) search.set("status", status);
+    return request<{ items: LibraryProposal[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${itemId}/proposals?${search.toString()}`,
+    );
+  },
+  applyLibraryProposal: (
+    personaId: string,
+    proposalId: number,
+    force = false,
+  ) =>
+    request<{
+      proposal: LibraryProposal;
+      item: LibraryItem;
+      discardedOthers: number;
+    }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-proposals/${proposalId}/apply`,
+      { method: "POST", body: JSON.stringify({ force }) },
+    ),
+  discardLibraryProposal: (personaId: string, proposalId: number) =>
+    request<{ proposal: LibraryProposal }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-proposals/${proposalId}/discard`,
+      { method: "POST" },
     ),
   restoreLibraryVersion: (
     personaId: string,

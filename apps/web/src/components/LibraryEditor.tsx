@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   LibraryFolder,
   LibraryItem,
+  LibraryProposal,
   LibraryStatus,
   LibraryVersion,
 } from "@maitian/shared";
@@ -10,6 +11,7 @@ import {
   ClockIcon,
   WarningCircleIcon,
   ArrowCounterClockwiseIcon,
+  SparkleIcon,
 } from "@phosphor-icons/react";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
@@ -17,6 +19,7 @@ import { Button, Field, Input, Select, Textarea, PLATFORM_LABELS } from "./ui";
 import { FieldGroup } from "./ui/field";
 import { Panel, Notice } from "./WorkspaceUi";
 import { Cover } from "./Cover";
+import { ProposalDiff } from "./ProposalDiff";
 
 export const LIBRARY_STAGES = [
   { id: "saved", label: "待整理" },
@@ -86,6 +89,8 @@ export function LibraryEditor({
   const [busy, setBusy] = useState(false);
   const [versions, setVersions] = useState<LibraryVersion[] | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [proposals, setProposals] = useState<LibraryProposal[] | null>(null);
+  const [proposalBusy, setProposalBusy] = useState<number | null>(null);
   const formRef = useRef(form);
   const itemRef = useRef(item);
   const revisionRef = useRef(item?.revision ?? 0);
@@ -138,23 +143,42 @@ export function LibraryEditor({
     return () => window.removeEventListener("beforeunload", guard);
   }, []);
 
-  const flush = async () => {
+  useEffect(() => {
+    if (!item) {
+      setProposals(null);
+      return;
+    }
+    let active = true;
+    api
+      .libraryItemProposals(item.personaId, item.id, "pending")
+      .then((result) => {
+        if (active) setProposals(result.items);
+      })
+      .catch((reason: Error) => {
+        if (active) setError(reason.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [item?.id]);
+
+  const flush = async (): Promise<boolean> => {
     const active = itemRef.current;
-    if (!active) return;
+    if (!active) return false;
     const payload = payloadOf(formRef.current);
     const signature = JSON.stringify(payload);
     if (signature === signatureRef.current) {
       dirtyRef.current = false;
-      return;
+      return true;
     }
     if (!payload.title) {
       setSaveState("error");
       setError("标题不能为空");
-      return;
+      return false;
     }
     if (savingRef.current) {
       pendingRef.current = true;
-      return;
+      return false;
     }
     savingRef.current = true;
     setSaveState("saving");
@@ -177,6 +201,7 @@ export function LibraryEditor({
       dirtyRef.current = JSON.stringify(payloadOf(formRef.current)) !== signature;
       setSaveState("saved");
       onSaved(saved);
+      return true;
     } catch (reason) {
       const status = (reason as { status?: number }).status;
       if (status === 409) {
@@ -188,6 +213,7 @@ export function LibraryEditor({
         setSaveState("error");
         setError(reason instanceof Error ? reason.message : String(reason));
       }
+      return false;
     } finally {
       savingRef.current = false;
       if (pendingRef.current) {
@@ -303,6 +329,87 @@ export function LibraryEditor({
     }
   };
 
+  const applyProposal = async (proposal: LibraryProposal) => {
+    const active = itemRef.current;
+    if (!active) return;
+    if (dirtyRef.current) {
+      setError("当前还有未保存的修改，先保存再应用建议。");
+      return;
+    }
+    const stale = active.revision !== proposal.baseRevision;
+    if (
+      stale &&
+      !window.confirm(
+        `这条建议基于 r${proposal.baseRevision}，当前稿件已是 r${active.revision}。应用会按下面展示的 diff 覆盖建议中的字段，确定吗？`,
+      )
+    )
+      return;
+
+    setProposalBusy(proposal.id);
+    setError("");
+    try {
+      const result = await api.applyLibraryProposal(
+        active.personaId,
+        proposal.id,
+        stale,
+      );
+      const saved = result.item;
+      setItem(saved);
+      itemRef.current = saved;
+      revisionRef.current = saved.revision;
+      const next = formOf(saved);
+      setForm(next);
+      formRef.current = next;
+      signatureRef.current = JSON.stringify(payloadOf(next));
+      // Applying one proposal makes every other pending suggestion for this
+      // item stale, and the server discards them in the same operation.
+      setProposals([]);
+      setSaveState("saved");
+      setSavedAt(
+        new Intl.DateTimeFormat("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date()),
+      );
+      setNotice(
+        result.discardedOthers > 0
+          ? `已应用建议，生成 r${saved.revision}；另外 ${result.discardedOthers} 条基于旧版本的建议已失效。`
+          : `已应用建议，生成 r${saved.revision}。`,
+      );
+      onSaved(saved);
+    } catch (reason) {
+      const status = (reason as { status?: number }).status;
+      setError(
+        status === 409
+          ? "稿件在确认期间又被更新了，这条建议没有应用。请重新打开内容查看最新版本。"
+          : reason instanceof Error
+            ? reason.message
+            : String(reason),
+      );
+    } finally {
+      setProposalBusy(null);
+    }
+  };
+
+  const discardProposal = async (proposal: LibraryProposal) => {
+    const active = itemRef.current;
+    if (!active) return;
+    if (!window.confirm("忽略这条建议？稿件内容不会变化。")) return;
+    setProposalBusy(proposal.id);
+    setError("");
+    try {
+      await api.discardLibraryProposal(active.personaId, proposal.id);
+      setProposals((prev) =>
+        (prev ?? []).filter((row) => row.id !== proposal.id),
+      );
+      setNotice("已忽略这条建议。");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setProposalBusy(null);
+    }
+  };
+
   const close = async () => {
     if (itemRef.current && dirtyRef.current) await flush();
     if (dirtyRef.current) {
@@ -365,6 +472,76 @@ export function LibraryEditor({
               </Button>
             ) : null}
           </div>
+          {item && proposals?.length ? (
+            <section
+              className="library-proposals"
+              aria-label="Agent 修改建议"
+            >
+              <header>
+                <span className="library-proposals-title">
+                  <SparkleIcon size={16} />
+                  Agent 建议
+                </span>
+                <span className="ui-muted">
+                  {proposals.length} 条待确认
+                </span>
+              </header>
+              {proposals.map((proposal) => {
+                const stale = item.revision !== proposal.baseRevision;
+                return (
+                  <article className="library-proposal" key={proposal.id}>
+                    <div className="library-proposal-head">
+                      <div>
+                        <strong>
+                          {proposal.summary || "建议修改稿件"}
+                        </strong>
+                        <small>
+                          基于 r{proposal.baseRevision} ·{" "}
+                          {new Date(proposal.createdAt).toLocaleString("zh-CN")}
+                        </small>
+                      </div>
+                      <div className="ui-actions">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={
+                            proposalBusy !== null ||
+                            busy ||
+                            saveState === "saving"
+                          }
+                          onClick={() => void applyProposal(proposal)}
+                        >
+                          {proposalBusy === proposal.id
+                            ? "应用中…"
+                            : stale
+                              ? "仍要应用"
+                              : "应用"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={proposalBusy !== null || busy}
+                          onClick={() => void discardProposal(proposal)}
+                        >
+                          忽略
+                        </Button>
+                      </div>
+                    </div>
+                    {stale ? (
+                      <p className="library-proposal-stale">
+                        稿件已从 r{proposal.baseRevision} 更新到 r
+                        {item.revision}；下面的 diff 以当前稿件为基准。
+                      </p>
+                    ) : null}
+                    <ProposalDiff
+                      item={item}
+                      proposal={proposal}
+                      folders={folders}
+                    />
+                  </article>
+                );
+              })}
+            </section>
+          ) : null}
           <Field label="标题">
             <Input
               autoFocus

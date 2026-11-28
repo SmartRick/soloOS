@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
-import type { LibraryFolder, LibraryItem, Post } from "@maitian/shared";
+import type {
+  LibraryFolder,
+  LibraryItem,
+  LibraryProposal,
+  Post,
+} from "@maitian/shared";
 import {
   PlusIcon,
   PencilSimpleIcon,
@@ -13,6 +18,7 @@ import {
   FolderSimplePlusIcon,
   TrashIcon,
   TagIcon,
+  SparkleIcon,
 } from "@phosphor-icons/react";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
@@ -78,6 +84,7 @@ function LibraryCard({
   item,
   folder,
   busy,
+  proposalCount,
   onEdit,
   onSource,
   onAgent,
@@ -88,6 +95,7 @@ function LibraryCard({
   item: LibraryItem;
   folder?: LibraryFolder;
   busy: boolean;
+  proposalCount: number;
   onEdit: () => void;
   onSource: () => void;
   onAgent: () => void;
@@ -158,7 +166,15 @@ function LibraryCard({
           </div>
         ) : null}
         <footer className="library-card-footer">
-          <span className="ui-muted">r{item.revision}</span>
+          <span className="library-card-footer-meta">
+            <span className="ui-muted">r{item.revision}</span>
+            {proposalCount > 0 ? (
+              <span className="library-proposal-count">
+                <SparkleIcon size={12} />
+                {proposalCount} 条建议
+              </span>
+            ) : null}
+          </span>
           <div className="ui-actions">
             {item.postId ? (
               <IconButton
@@ -222,6 +238,7 @@ export function LibraryPage({
   const navigate = useNavigate();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
+  const [proposals, setProposals] = useState<LibraryProposal[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
   const [folderFilter, setFolderFilter] = useState("all");
@@ -245,12 +262,14 @@ export function LibraryPage({
 
   const load = useCallback(async () => {
     if (!current) return;
-    const [library, folderList] = await Promise.all([
+    const [library, folderList, proposalList] = await Promise.all([
       api.library(current.id),
       api.folders(current.id),
+      api.libraryProposals(current.id, "pending"),
     ]);
     setItems(library.items);
     setFolders(folderList.items);
+    setProposals(proposalList.items);
   }, [current?.id]);
 
   useEffect(() => {
@@ -298,6 +317,13 @@ export function LibraryPage({
   const paged = filtered.slice((page - 1) * 24, page * 24);
   const folderOf = (item: LibraryItem) =>
     folders.find((folder) => folder.id === item.folderId);
+  const proposalCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    proposals.forEach((proposal) => {
+      counts.set(proposal.itemId, (counts.get(proposal.itemId) ?? 0) + 1);
+    });
+    return counts;
+  }, [proposals]);
   const tabs = [
     {
       id: "all",
@@ -586,6 +612,7 @@ export function LibraryPage({
                   item={item}
                   folder={folderOf(item)}
                   busy={busy === item.id}
+                  proposalCount={proposalCounts.get(item.id) ?? 0}
                   onEdit={() => setEditing(item)}
                   onSource={() => void openSource(item)}
                   onAgent={() => navigate("/agent?content=" + item.id)}
@@ -631,7 +658,10 @@ export function LibraryPage({
               ? Number(folderFilter)
               : null
           }
-          onClose={() => setEditing(undefined)}
+          onClose={() => {
+            setEditing(undefined);
+            void load();
+          }}
           onSaved={savedItem}
         />
       ) : null}
