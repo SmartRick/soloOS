@@ -908,6 +908,11 @@ export const api = {
       `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
       { method: "POST" },
     ),
+  publishCollectAccountTraffic: (skip?: string[]) =>
+    request<Array<{ id: string; count?: number; error?: string }>>(
+      "/api/publish/account-traffic",
+      { method: "POST", body: JSON.stringify({ skip }) },
+    ),
   publishCollectMetrics: () =>
     request<{
       episodes: number;

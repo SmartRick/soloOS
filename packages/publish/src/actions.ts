@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -9,6 +10,8 @@ import type {
   PublishConfigService,
   PublishSettings,
 } from "./config.js";
+import { publishAccountTargets } from "./accounts.js";
+import { createAccountCollectors } from "./account-collectors.js";
 import { PublishDriver, sleep } from "./driver.js";
 import { notify } from "./feishu.js";
 import { createFollowerCollectors } from "./followers.js";
@@ -504,6 +507,128 @@ export class PublishActions {
       total,
       lines,
     };
+  }
+
+  async collectAccountTraffic(
+    skip: string[] = [],
+  ): Promise<Array<{ id: string; count?: number; error?: string }>> {
+    const settings = this.settings();
+    const targets = publishAccountTargets(settings).filter(
+      (target) =>
+        !skip.includes(target.id) &&
+        !skip.includes(target.platform),
+    );
+    if (!targets.length) return [];
+    const owner = randomUUID();
+    const until = Date.now() + 15 * 60000;
+    this.repo.acquireAccountLock(owner, until);
+    const driver = this.driver();
+    const result: Array<{
+      id: string;
+      count?: number;
+      error?: string;
+    }> = [];
+    const currentTargets = () => publishAccountTargets(settings);
+    const checkTarget = async (
+      target: (typeof targets)[number],
+    ) => {
+      const current = currentTargets().find(
+        (candidate) => candidate.id === target.id,
+      );
+      if (
+        !current ||
+        current.chromePort !== target.chromePort ||
+        current.chromeProfile !== target.chromeProfile ||
+        current.uid !== target.uid
+      )
+        throw new Error("账号配置已变更，请重新采集");
+    };
+    try {
+      for (const target of targets) {
+        try {
+          await checkTarget(target);
+          const fetched = (await driver.withTrafficBrowser(
+            target,
+            async (accountDriver) => {
+              const collectors =
+                createAccountCollectors(accountDriver);
+              if (target.platform !== "bilibili")
+                return {
+                  rows: await collectors[
+                    target.platform as "douyin" | "xhs"
+                  ](),
+                };
+              const uid = await accountDriver.withTab(
+                "https://api.bilibili.com/x/web-interface/nav",
+                (tab) =>
+                  accountDriver.evaluate(
+                    tab,
+                    `(()=>{try{const x=JSON.parse((document.querySelector('pre')||document.body).textContent);
+      const mid=x.data?.mid; return x.code===0&&x.data?.isLogin&&(typeof mid==='string'||Number.isSafeInteger(mid)) ? String(mid) : ''}catch{return ''}})()`,
+                  ),
+                { wait: 2500 },
+              );
+              if (!/^[1-9]\d{0,19}$/.test(uid ?? ""))
+                throw new Error("B站没有登录，请先打开个人号登录");
+              if (target.uid && target.uid !== uid)
+                throw new Error("B站登录账号 UID 与配置不一致");
+              const rows = await collectors.bilibili();
+              const after = await accountDriver.withTab(
+                "https://api.bilibili.com/x/web-interface/nav",
+                (tab) =>
+                  accountDriver.evaluate(
+                    tab,
+                    `(()=>{try{const x=JSON.parse((document.querySelector('pre')||document.body).textContent);
+      const mid=x.data?.mid; return x.code===0&&x.data?.isLogin&&(typeof mid==='string'||Number.isSafeInteger(mid)) ? String(mid) : ''}catch{return ''}})()`,
+                  ),
+                { wait: 2500 },
+              );
+              if (after !== uid)
+                throw new Error("B站登录账号在采集过程中变化");
+              return { rows, uid };
+            },
+          )) as
+            | Array<{
+                id: string;
+                title: string;
+                url: string;
+                views?: number | null;
+              }>
+            | { rows: any[]; uid?: string | null };
+          const { rows, uid = null } = Array.isArray(fetched)
+            ? { rows: fetched, uid: null }
+            : fetched;
+          await checkTarget(target);
+          const lock = this.repo.accountLock();
+          if (
+            Date.now() >= until ||
+            lock?.owner !== owner
+          )
+            throw new Error("采集已超时，请重试");
+          this.repo.saveAccountVideos(
+            target.id,
+            rows,
+            new Date().toISOString(),
+            uid,
+          );
+          result.push({ id: target.id, count: rows.length });
+        } catch (error) {
+          const message = String(
+            error instanceof Error ? error.message : error,
+          ).slice(0, 220);
+          const lock = this.repo.accountLock();
+          if (Date.now() < until && lock?.owner === owner)
+            this.repo.setAccountTrafficError(
+              target.id,
+              message,
+            );
+          result.push({ id: target.id, error: message });
+        }
+      }
+      return result;
+    } finally {
+      this.repo.releaseAccountLock(owner);
+    }
   }
 
   async collectFollowers(

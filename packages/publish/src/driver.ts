@@ -153,23 +153,26 @@ export class PublishDriver {
   }
 
   async withTrafficBrowser<T>(
-    target: Partial<PublishSettings> & { accountId?: string },
-    fn: () => Promise<T>,
+    target: {
+      chromePort?: number;
+      chromeProfile?: string;
+      accountId?: string;
+    },
+    fn: (scoped: PublishDriver) => Promise<T>,
   ): Promise<T> {
     if (this.mode === "plugin")
       throw new Error(
         "账号流量需要 direct 驱动方式，插件方式暂不支持多账号浏览器",
       );
-    return shim.withBrowser(
-      {
-        ...this.settings,
-        chromePort: target.chromePort,
-        chromeProfile: target.chromeProfile,
-      } as PublishSettings,
-      async () => {
-        await this.ensure();
-        return fn();
-      },
-    );
+    const settings = {
+      ...this.settings,
+      chromePort: target.chromePort,
+      chromeProfile: target.chromeProfile,
+    } as PublishSettings;
+    return shim.withBrowser(settings, async () => {
+      const scoped = new PublishDriver(settings);
+      await scoped.ensure();
+      return fn(scoped);
+    });
   }
 }

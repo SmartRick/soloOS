@@ -5,8 +5,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import mtCss from "../../../../src/web/mt.css?raw";
-import tokenCss from "../../../../src/web/tokens.css?raw";
+import mtCss from "../styles/legacy/mt.css?raw";
+import tokenCss from "../styles/legacy/tokens.css?raw";
 
 function scopedStyle(): string {
   const tokens = tokenCss.replace(/:root/g, ":host");

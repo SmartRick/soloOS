@@ -742,6 +742,188 @@ export class PublishRepository {
     }));
   }
 
+  saveAccountVideos(
+    platform: string,
+    rows: Array<{
+      id: string;
+      title: string;
+      url: string;
+      publishedAt?: string | null;
+      views?: number | null;
+      likes?: number | null;
+      comments?: number | null;
+      favorites?: number | null;
+      shares?: number | null;
+      extra?: Record<string, unknown>;
+    }>,
+    now = new Date().toISOString(),
+    uid: string | null = null,
+  ): void {
+    if (!Array.isArray(rows)) throw new Error("作品列表格式不对");
+    const ids = new Set<string>();
+    const fields = [
+      "views",
+      "likes",
+      "comments",
+      "favorites",
+      "shares",
+    ] as const;
+    for (const row of rows) {
+      if (
+        !row ||
+        typeof row.id !== "string" ||
+        !row.id ||
+        ids.has(row.id) ||
+        typeof row.title !== "string" ||
+        !/^https:\/\//.test(row.url || "") ||
+        (row.publishedAt &&
+          !Number.isFinite(Date.parse(row.publishedAt)))
+      )
+        throw new Error("作品信息无效或重复");
+      for (const key of fields)
+        if (
+          row[key] != null &&
+          (!Number.isSafeInteger(row[key]) || row[key]! < 0)
+        )
+          throw new Error("作品流量数字无效");
+      ids.add(row.id);
+    }
+    const day = new Date(Date.parse(now) + 8 * 3600e3)
+      .toISOString()
+      .slice(0, 10);
+    const upsert = this.db.prepare(
+      `INSERT INTO publish_account_videos
+        (platform,id,title,url,published_at,views,likes,comments,favorites,shares,extra,collected_at,active)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)
+       ON CONFLICT(platform,id) DO UPDATE SET
+        title=excluded.title,url=excluded.url,published_at=excluded.published_at,
+        views=excluded.views,likes=excluded.likes,comments=excluded.comments,
+        favorites=excluded.favorites,shares=excluded.shares,extra=excluded.extra,
+        collected_at=excluded.collected_at,active=1`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (uid) {
+        const binding = this.db
+          .prepare(
+            "SELECT uid FROM publish_account_traffic_identity WHERE platform=?",
+          )
+          .get(platform) as Row | undefined;
+        if (binding?.uid && asString(binding.uid) !== uid)
+          throw new Error(
+            "B站登录账号与历史数据不一致，请切回原账号或新增账号",
+          );
+        if (
+          this.db
+            .prepare(
+              "SELECT 1 FROM publish_account_traffic_identity WHERE uid=? AND platform<>?",
+            )
+            .get(uid, platform)
+        )
+          throw new Error("B站登录账号已被另一个流量账号使用");
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO publish_account_traffic_identity(platform,uid) VALUES (?,?)",
+          )
+          .run(platform, uid);
+      }
+      this.db
+        .prepare(
+          "UPDATE publish_account_videos SET active=0 WHERE platform=?",
+        )
+        .run(platform);
+      for (const row of rows)
+        upsert.run(
+          platform,
+          row.id,
+          row.title,
+          row.url,
+          row.publishedAt || null,
+          ...fields.map((key) => row[key] ?? null),
+          JSON.stringify(row.extra || {}),
+          now,
+        );
+      const views = rows.every((row) => row.views != null)
+        ? rows.reduce((total, row) => total + row.views!, 0)
+        : null;
+      this.db
+        .prepare(
+          `INSERT INTO publish_account_traffic_daily
+            (day,platform,views,videos,collected_at)
+           VALUES (?,?,?,?,?)
+           ON CONFLICT(day,platform) DO UPDATE SET
+            views=excluded.views,videos=excluded.videos,collected_at=excluded.collected_at`,
+        )
+        .run(day, platform, views, rows.length, now);
+      this.db
+        .prepare(
+          `INSERT INTO publish_account_traffic_state
+            (platform,synced_at,count,error)
+           VALUES (?,?,?, '')
+           ON CONFLICT(platform) DO UPDATE SET
+            synced_at=excluded.synced_at,count=excluded.count,error=''`,
+        )
+        .run(platform, now, rows.length);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  accountLock(): { owner: string; until: number } | null {
+    const row = this.db
+      .prepare(
+        "SELECT owner, until FROM publish_account_traffic_lock WHERE id=1",
+      )
+      .get() as Row | undefined;
+    return row
+      ? {
+          owner: asString(row.owner),
+          until: Number(row.until ?? 0),
+        }
+      : null;
+  }
+
+  acquireAccountLock(owner: string, until: number): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const current = this.accountLock();
+      if (current && current.until > Date.now())
+        throw new Error("账号流量采集正在进行");
+      this.db
+        .prepare(
+          `INSERT INTO publish_account_traffic_lock(id,owner,until)
+           VALUES (1,?,?)
+           ON CONFLICT(id) DO UPDATE SET
+            owner=excluded.owner,until=excluded.until`,
+        )
+        .run(owner, until);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  releaseAccountLock(owner: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM publish_account_traffic_lock WHERE id=1 AND owner=?",
+      )
+      .run(owner);
+  }
+
+  setAccountTrafficError(platform: string, error: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO publish_account_traffic_state(platform,error)
+         VALUES (?,?)
+         ON CONFLICT(platform) DO UPDATE SET error=excluded.error`,
+      )
+      .run(platform, error);
+  }
+
   accountTraffic(ids: string[]) {
     if (!ids.length) return { videos: [], history: [], statuses: [] };
     const placeholders = ids.map(() => "?").join(",");

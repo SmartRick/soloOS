@@ -205,6 +205,11 @@ export function registerPublishRoutes(
     ctx.publishActions.collectAllMetrics(),
   );
 
+  app.post("/api/publish/account-traffic", async (request) => {
+    const body = parse(followerBody, request.body ?? {});
+    return ctx.publishActions.collectAccountTraffic(body.skip);
+  });
+
   app.post("/api/publish/followers", async (request) => {
     const body = parse(followerBody, request.body ?? {});
     return ctx.publishActions.collectFollowers(body.only, body.skip);

@@ -85,6 +85,7 @@ function AccountTraffic({
   page,
   setPage,
   onFollowers,
+  onAccountTraffic,
   busy,
 }: {
   data: LegacyPublishTraffic;
@@ -94,6 +95,7 @@ function AccountTraffic({
   page: number;
   setPage: (page: number) => void;
   onFollowers: () => void;
+  onAccountTraffic: () => void;
   busy: boolean;
 }) {
   const traffic = data.accountTraffic;
@@ -136,9 +138,8 @@ function AccountTraffic({
         <button
           type="button"
           className="btn pri"
-          onClick={() =>
-            window.alert("采集执行器迁移中，当前只展示数据。")
-          }
+          disabled={busy}
+          onClick={onAccountTraffic}
         >
           采集账号流量
         </button>
@@ -398,6 +399,29 @@ export function OperationsTrafficPage() {
     }
   };
 
+  const runAccountTraffic = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishCollectAccountTraffic();
+      await load();
+      setNotice(
+        result
+          .map((item) =>
+            item.error
+              ? `${item.id}：${item.error}`
+              : `${item.id}：${item.count ?? 0} 个作品`,
+          )
+          .join("\n") || "没有启用的可采集账号。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runFollowers = async () => {
     setBusy(true);
     setError("");
@@ -533,6 +557,7 @@ export function OperationsTrafficPage() {
             page={accountPage}
             setPage={setAccountPage}
             onFollowers={() => void runFollowers()}
+            onAccountTraffic={() => void runAccountTraffic()}
             busy={busy}
           />
         </div>

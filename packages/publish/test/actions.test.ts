@@ -32,5 +32,34 @@ it("returns empty batches without touching Chrome", async () => {
   await expect(actions.syncEpisode("missing")).rejects.toThrow(
     "没有这一期",
   );
+  repo.saveAccountVideos("bilibili", [
+    {
+      id: "BV1234567890",
+      title: "测试作品",
+      url: "https://www.bilibili.com/video/BV1234567890/",
+      publishedAt: "2026-11-28T00:00:00.000Z",
+      views: 100,
+      likes: 10,
+    },
+  ]);
+  const account = repo.accountTraffic(["bilibili"]);
+  expect(account.videos[0]).toMatchObject({
+    id: "BV1234567890",
+    views: 100,
+  });
+  expect(account.statuses[0]).toMatchObject({
+    id: "bilibili",
+    count: 1,
+  });
+  expect(account.history[0]).toMatchObject({
+    platform: "bilibili",
+    views: 100,
+    videos: 1,
+  });
+  repo.acquireAccountLock("owner", Date.now() + 60000);
+  expect(() =>
+    repo.acquireAccountLock("other", Date.now() + 60000),
+  ).toThrow("正在进行");
+  repo.releaseAccountLock("owner");
   db.close();
 });
