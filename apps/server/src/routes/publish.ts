@@ -205,6 +205,10 @@ export function registerPublishRoutes(
     ctx.publishActions.collectAllMetrics(),
   );
 
+  app.post("/api/publish/site/sync", async () =>
+    ctx.publishActions.syncSite(),
+  );
+
   app.post("/api/publish/account-traffic", async (request) => {
     const body = parse(followerBody, request.body ?? {});
     return ctx.publishActions.collectAccountTraffic(body.skip);

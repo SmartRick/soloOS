@@ -345,6 +345,20 @@ export function OperationsSystemPage() {
     }
   };
 
+  const runSyncSite = async () => {
+    setError("");
+    setNotice("正在同步站点数据…");
+    try {
+      const result = await api.publishSyncSite();
+      await load();
+      setNotice(
+        `已同步 ${result.days} 天、${result.channels} 个渠道、${result.campaigns} 个按期漏斗。`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const runFollowers = async () => {
     setError("");
     setNotice("正在采集粉丝…");
@@ -844,9 +858,7 @@ export function OperationsSystemPage() {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() =>
-                    alertAction(`同步${data.siteName || "知识站"}数据：执行器迁移中。`)
-                  }
+                  onClick={() => void runSyncSite()}
                 >
                   同步{data.siteName || "知识站"}数据
                 </button>

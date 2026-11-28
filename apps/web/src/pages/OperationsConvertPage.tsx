@@ -463,6 +463,8 @@ function SalesView({
 export function OperationsConvertPage() {
   const [data, setData] = useState<LegacyPublishConvert | null>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -476,6 +478,24 @@ export function OperationsConvertPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const runSync = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("正在同步站点数据…");
+    try {
+      const result = await api.publishSyncSite();
+      await load();
+      setNotice(
+        `已同步 ${result.days} 天、${result.channels} 个渠道、${result.campaigns} 个按期漏斗。`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setNotice("");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const PN = useMemo(() => {
     const names = { ...LEGACY_PLATFORM_NAMES };
@@ -569,12 +589,13 @@ export function OperationsConvertPage() {
           <button
             type="button"
             className="btn pri"
-            onClick={() =>
-              window.alert("同步执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={() => void runSync()}
           >
             现在同步
           </button>
+          {notice ? <div className="empty">{notice}</div> : null}
+          {error ? <div className="error-box">{error}</div> : null}
         </div>
       </LegacyShadow>
     );
@@ -601,6 +622,15 @@ export function OperationsConvertPage() {
   return (
     <LegacyShadow>
       <div className="page">
+        {notice ? (
+          <div
+            className="empty"
+            style={{ minHeight: 0, padding: "8px 0" }}
+          >
+            {notice}
+          </div>
+        ) : null}
+        {error ? <div className="error-box">{error}</div> : null}
         <div className="grid g4">
           <Tile label="近 7 天 · 新注册" value={fmt(sum(l7, "reg"))}>
             <Delta current={sum(l7, "reg")} previous={sum(p7, "reg")} />
@@ -851,9 +881,8 @@ export function OperationsConvertPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              window.alert("同步执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={() => void runSync()}
           >
             现在同步{PN.zsz}数据
           </button>

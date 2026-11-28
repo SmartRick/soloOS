@@ -656,6 +656,95 @@ export class PublishRepository {
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapFollower);
   }
 
+  saveSiteDays(
+    rows: Array<{
+      day: string;
+      reg: number | null;
+      vip: number | null;
+      orders: number | null;
+      revenue: number | null;
+    }>,
+  ): void {
+    const statement = this.db.prepare(
+      `INSERT INTO publish_site_daily(day,reg,vip,orders,revenue)
+       VALUES (?,?,?,?,?)
+       ON CONFLICT(day) DO UPDATE SET
+        reg=excluded.reg,vip=excluded.vip,
+        orders=excluded.orders,revenue=excluded.revenue`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows)
+        statement.run(
+          row.day,
+          row.reg,
+          row.vip,
+          row.orders,
+          row.revenue,
+        );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  saveSiteChannels(
+    rows: Array<{
+      source: string;
+      label: string;
+      reg: number;
+      vip: number;
+      orders: number;
+      revenue: number;
+    }>,
+  ): void {
+    const statement = this.db.prepare(
+      `INSERT OR REPLACE INTO publish_site_channels
+        (source,label,reg,vip,orders,revenue,updated_at)
+       VALUES (?,?,?,?,?,?,?)`,
+    );
+    const now = nowIso();
+    for (const row of rows)
+      statement.run(
+        row.source,
+        row.label,
+        row.reg,
+        row.vip,
+        row.orders,
+        row.revenue,
+        now,
+      );
+  }
+
+  saveSiteCampaigns(
+    rows: Array<{
+      campaign: string;
+      sources: string;
+      reg: number;
+      vip: number;
+      orders: number;
+      revenue: number;
+    }>,
+  ): void {
+    const statement = this.db.prepare(
+      `INSERT OR REPLACE INTO publish_site_campaigns
+        (campaign,sources,reg,vip,orders,revenue,updated_at)
+       VALUES (?,?,?,?,?,?,?)`,
+    );
+    const now = nowIso();
+    for (const row of rows)
+      statement.run(
+        row.campaign,
+        row.sources,
+        row.reg,
+        row.vip,
+        row.orders,
+        row.revenue,
+        now,
+      );
+  }
+
   siteOrders(limit = 100): PublishSiteOrder[] {
     return (
       this.db

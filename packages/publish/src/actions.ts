@@ -509,6 +509,121 @@ export class PublishActions {
     };
   }
 
+  async syncSite(): Promise<{
+    days: number;
+    channels: number;
+    campaigns: number;
+    campaignsOn: boolean;
+  }> {
+    const settings = this.settings();
+    const site = settings.site;
+    if (!site || site.enabled === false)
+      throw new Error("知识站未启用");
+    if (site.salesOnly || site.provider === "xiaoe")
+      throw new Error("小鹅通销售同步尚未迁移到这个服务");
+    const base = String(site.base ?? "").replace(/\/$/, "");
+    const admin = base + String(site.adminPath ?? "/admin");
+    const dashboardApi = String(
+      site.dashboardApi ?? "/api/admin/dashboard",
+    );
+    const driver = this.driver();
+    await driver.ensure();
+    const data = await driver.withTab(
+      admin,
+      (tab) =>
+        driver.evaluate(
+          tab,
+          `fetch(${JSON.stringify(dashboardApi)},{credentials:'include'}).then(r=>r.ok?r.json():null).then(x=>x&&({reg:x.registrationTrend,rev:x.revenueTrend,ch:x.channelStats,camp:x.campaignStats||null}))`,
+        ),
+      { wait: 8000 },
+    );
+    if (!data)
+      throw new Error(
+        "知识站后台接口没有返回数据（管理员登录可能已失效）",
+      );
+    const days: Record<
+      string,
+      {
+        reg: number;
+        vip: number;
+        orders: number;
+        revenue: number;
+      }
+    > = {};
+    for (const row of data.reg || [])
+      days[row.date] = {
+        reg: row.count || 0,
+        vip: row.vipCount || 0,
+        orders: 0,
+        revenue: 0,
+      };
+    for (const row of data.rev || [])
+      Object.assign(
+        (days[row.date] ||= {
+          reg: 0,
+          vip: 0,
+          orders: 0,
+          revenue: 0,
+        }),
+        {
+          orders: row.count || 0,
+          revenue: row.revenue || 0,
+        },
+      );
+    const sourceLabels: Record<string, string> = {
+      twitter: "X",
+      bilibili: "B站",
+      douyin: "抖音",
+      xiaohongshu: "小红书",
+      coze: "Coze 官方",
+      friend: "朋友推荐",
+      youtube: "YouTube",
+      ai_search: "AI 搜索",
+      creator: "创作者推荐",
+      offline: "线下活动",
+      wechat: "微信",
+      wechat_miniapp: "微信小程序",
+      other: "其他渠道",
+      unknown: "未填写",
+    };
+    this.repo.saveSiteDays(
+      Object.entries(days).map(([day, row]) => ({
+        day,
+        ...row,
+      })),
+    );
+    this.repo.saveSiteChannels(
+      (data.ch || []).map((channel: any) => ({
+        source: String(channel.source ?? ""),
+        label:
+          sourceLabels[channel.source] ?? String(channel.source ?? ""),
+        reg: Number(channel.registeredCount || 0),
+        vip: Number(channel.vipCount || 0),
+        orders: Number(channel.orderCount || 0),
+        revenue: Number(channel.revenue || 0),
+      })),
+    );
+    this.repo.saveSiteCampaigns(
+      (data.camp || []).map((campaign: any) => ({
+        campaign: String(campaign.campaign ?? ""),
+        sources: (campaign.sources || []).join(","),
+        reg: Number(campaign.registeredCount || 0),
+        vip: Number(campaign.vipCount || 0),
+        orders: Number(campaign.orderCount || 0),
+        revenue: Number(campaign.revenue || 0),
+      })),
+    );
+    const campaignsOn = Boolean(data.camp);
+    this.repo.setMeta("siteCampaigns", campaignsOn ? "on" : "off");
+    this.repo.setMeta("siteSyncedAt", new Date().toISOString());
+    return {
+      days: Object.keys(days).length,
+      channels: (data.ch || []).length,
+      campaigns: (data.camp || []).length,
+      campaignsOn,
+    };
+  }
+
   async collectAccountTraffic(
     skip: string[] = [],
   ): Promise<Array<{ id: string; count?: number; error?: string }>> {

@@ -908,6 +908,13 @@ export const api = {
       `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
       { method: "POST" },
     ),
+  publishSyncSite: () =>
+    request<{
+      days: number;
+      channels: number;
+      campaigns: number;
+      campaignsOn: boolean;
+    }>("/api/publish/site/sync", { method: "POST" }),
   publishCollectAccountTraffic: (skip?: string[]) =>
     request<Array<{ id: string; count?: number; error?: string }>>(
       "/api/publish/account-traffic",
