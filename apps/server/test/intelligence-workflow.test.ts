@@ -459,3 +459,157 @@ it("versions drafts, rejects stale writes, and keeps folders scoped to the perso
   });
   expect((await app.inject(url)).json().folderId).toBeNull();
 });
+
+it("stores Agent edits as proposals and applies them with revision guards", async () => {
+  const personaId = "demo-creator";
+  const created = (
+    await app.inject({
+      method: "POST",
+      url: "/api/library",
+      payload: {
+        personaId,
+        title: "Agent proposal draft",
+        body: "第一行\n第二行\n第三行",
+        notes: "原始素材",
+      },
+    })
+  ).json<LibraryItem>();
+  const itemUrl = "/api/personas/" + personaId + "/library/" + created.id;
+  const propose = (payload: Record<string, unknown>) =>
+    app.inject({
+      method: "POST",
+      url: itemUrl + "/proposals",
+      payload,
+    });
+
+  const proposed = await propose({
+    baseRevision: created.revision,
+    summary: "改写第二行并进入创作中",
+    patch: {
+      body: "第一行\n第二行（改写）\n第三行",
+      status: "scripting",
+    },
+  });
+  expect(proposed.statusCode).toBe(201);
+  const proposal = proposed.json<{
+    id: number;
+    itemId: number;
+    baseRevision: number;
+    status: string;
+  }>();
+  expect(proposal).toMatchObject({
+    itemId: created.id,
+    baseRevision: 0,
+    status: "pending",
+  });
+
+  const duplicate = (
+    await propose({
+      baseRevision: 0,
+      patch: {
+        body: "第一行\n第二行（改写）\n第三行",
+        status: "scripting",
+      },
+    })
+  ).json<{ id: number }>();
+  expect(duplicate.id).toBe(proposal.id);
+
+  expect(
+    (
+      await app.inject({
+        url: "/api/personas/demo-novel/library/" + created.id + "/proposals",
+      })
+    ).statusCode,
+  ).toBe(404);
+  expect(
+    (
+      await propose({
+        baseRevision: 0,
+        patch: { platform: "douyin" },
+      })
+    ).statusCode,
+  ).toBe(400);
+
+  const userEdit = await app.inject({
+    method: "PATCH",
+    url: itemUrl,
+    payload: { notes: "用户补充", expectedRevision: 0 },
+  });
+  expect(userEdit.statusCode).toBe(200);
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url:
+          "/api/personas/" +
+          personaId +
+          "/library-proposals/" +
+          proposal.id +
+          "/apply",
+        payload: {},
+      })
+    ).statusCode,
+  ).toBe(409);
+
+  const applied = await app.inject({
+    method: "POST",
+    url:
+      "/api/personas/" +
+      personaId +
+      "/library-proposals/" +
+      proposal.id +
+      "/apply",
+    payload: { force: true },
+  });
+  expect(applied.statusCode).toBe(200);
+  const result = applied.json<{
+    item: LibraryItem;
+    proposal: { status: string };
+    discardedOthers: number;
+  }>();
+  expect(result.item).toMatchObject({
+    body: "第一行\n第二行（改写）\n第三行",
+    notes: "用户补充",
+    status: "scripting",
+    revision: 2,
+  });
+  expect(result.proposal.status).toBe("applied");
+  expect(result.discardedOthers).toBe(0);
+
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url:
+          "/api/personas/" +
+          personaId +
+          "/library-proposals/" +
+          proposal.id +
+          "/apply",
+        payload: {},
+      })
+    ).statusCode,
+  ).toBe(409);
+
+  const second = (
+    await propose({
+      baseRevision: 2,
+      summary: "换标题",
+      patch: { title: "新标题" },
+    })
+  ).json<{ id: number }>();
+  const discarded = await app.inject({
+    method: "POST",
+    url:
+      "/api/personas/" +
+      personaId +
+      "/library-proposals/" +
+      second.id +
+      "/discard",
+  });
+  expect(discarded.statusCode).toBe(200);
+  expect(discarded.json().proposal.status).toBe("discarded");
+  expect((await app.inject(itemUrl)).json().title).toBe(
+    "Agent proposal draft",
+  );
+});

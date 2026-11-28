@@ -47,6 +47,7 @@ it("exposes the agent tool catalogue over MCP", async () => {
         "benchmark_list",
         "content_import",
         "library_list",
+        "library_propose",
         "library_update",
         "folder_create",
         "agent_ask",

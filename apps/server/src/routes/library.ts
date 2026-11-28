@@ -3,10 +3,13 @@ import { z } from "zod";
 import {
   libraryFolderInputSchema,
   libraryItemInputSchema,
+  libraryProposalInputSchema,
   platformSchema,
+  LIBRARY_PROPOSAL_STATUSES,
   LIBRARY_STATUSES,
 } from "@maitian/shared";
 import { LibraryRevisionConflictError } from "@maitian/db";
+import { LibraryProposalError } from "@maitian/core";
 import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
 
@@ -20,6 +23,17 @@ const versionParams = z.object({
   personaId: z.string().min(1),
   id: z.coerce.number().int().positive(),
   versionId: z.coerce.number().int().positive(),
+});
+const proposalItemParams = z.object({
+  personaId: z.string().min(1),
+  id: z.coerce.number().int().positive(),
+});
+const proposalParams = z.object({
+  personaId: z.string().min(1),
+  proposalId: z.coerce.number().int().positive(),
+});
+const proposalQuery = z.object({
+  status: z.enum(LIBRARY_PROPOSAL_STATUSES).optional(),
 });
 
 const insightInput = z.object({
@@ -68,6 +82,17 @@ function ownedFolder(ctx: AppContext, personaId: string, id: number) {
   if (!folder || folder.personaId !== personaId)
     throw new HttpError(404, "文件夹不存在或不属于当前画像");
   return folder;
+}
+
+function rethrowProposal(error: unknown): never {
+  if (error instanceof LibraryProposalError) {
+    if (error.code === "not_found") throw new HttpError(404, error.message);
+    if (error.code === "invalid_state") throw new HttpError(409, error.message);
+    throw new HttpError(400, error.message);
+  }
+  if (error instanceof LibraryRevisionConflictError)
+    throw new HttpError(409, error.message);
+  throw error;
 }
 
 export function registerLibraryRoutes(
@@ -151,6 +176,89 @@ export function registerLibraryRoutes(
         if (error instanceof LibraryRevisionConflictError)
           throw new HttpError(409, error.message);
         throw error;
+      }
+    },
+  );
+
+  app.get(
+    "/api/personas/:personaId/library/:id/proposals",
+    async (request) => {
+      const { personaId, id } = parse(proposalItemParams, request.params);
+      ownedItem(ctx, personaId, id);
+      const { status } = parse(proposalQuery, request.query);
+      return {
+        items: ctx.core.libraryProposals.list(personaId, {
+          itemId: id,
+          status: status ?? "pending",
+        }),
+      };
+    },
+  );
+
+  app.get("/api/personas/:personaId/library-proposals", async (request) => {
+    const { personaId } = parse(
+      z.object({ personaId: z.string().min(1) }),
+      request.params,
+    );
+    if (!ctx.core.personas.get(personaId))
+      notFound(`persona not found: ${personaId}`);
+    const { status } = parse(proposalQuery, request.query);
+    return {
+      items: ctx.core.libraryProposals.list(personaId, {
+        status: status ?? "pending",
+      }),
+    };
+  });
+
+  app.post(
+    "/api/personas/:personaId/library/:id/proposals",
+    async (request, reply) => {
+      const { personaId, id } = parse(proposalItemParams, request.params);
+      ownedItem(ctx, personaId, id);
+      const input = parse(libraryProposalInputSchema, request.body);
+      try {
+        const proposal = ctx.core.libraryProposals.create({
+          personaId,
+          itemId: id,
+          baseRevision: input.baseRevision,
+          summary: input.summary,
+          patch: input.patch,
+        });
+        return reply.status(201).send(proposal);
+      } catch (error) {
+        rethrowProposal(error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/personas/:personaId/library-proposals/:proposalId/apply",
+    async (request) => {
+      const { personaId, proposalId } = parse(proposalParams, request.params);
+      const { force } = parse(
+        z.object({ force: z.boolean().optional() }),
+        request.body ?? {},
+      );
+      try {
+        return ctx.core.libraryProposals.apply(personaId, proposalId, {
+          force,
+        });
+      } catch (error) {
+        rethrowProposal(error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/personas/:personaId/library-proposals/:proposalId/discard",
+    async (request) => {
+      const { personaId, proposalId } = parse(proposalParams, request.params);
+      try {
+        return {
+          proposal: ctx.core.libraryProposals.discard(personaId, proposalId),
+        };
+      } catch (error) {
+        rethrowProposal(error);
       }
     },
   );
