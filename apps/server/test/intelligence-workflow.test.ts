@@ -591,11 +591,63 @@ it("stores Agent edits as proposals and applies them with revision guards", asyn
     ).statusCode,
   ).toBe(409);
 
-  const second = (
+  const firstOfTwo = (
     await propose({
       baseRevision: 2,
       summary: "换标题",
       patch: { title: "新标题" },
+    })
+  ).json<{ id: number }>();
+  const secondOfTwo = (
+    await propose({
+      baseRevision: 2,
+      summary: "补备注",
+      patch: { notes: "另一个建议" },
+    })
+  ).json<{ id: number }>();
+  const firstApply = await app.inject({
+    method: "POST",
+    url:
+      "/api/personas/" +
+      personaId +
+      "/library-proposals/" +
+      firstOfTwo.id +
+      "/apply",
+    payload: {},
+  });
+  expect(firstApply.statusCode).toBe(200);
+  const firstResult = firstApply.json<{
+    item: LibraryItem;
+    discardedOthers: number;
+  }>();
+  expect(firstResult.item).toMatchObject({ title: "新标题", revision: 3 });
+  expect(firstResult.discardedOthers).toBe(1);
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url:
+          "/api/personas/" +
+          personaId +
+          "/library-proposals/" +
+          secondOfTwo.id +
+          "/apply",
+        payload: {},
+      })
+    ).statusCode,
+  ).toBe(409);
+  const discardedList = (
+    await app.inject({ url: itemUrl + "/proposals?status=discarded" })
+  ).json<{ items: Array<{ id: number }> }>();
+  expect(discardedList.items.some((row) => row.id === secondOfTwo.id)).toBe(
+    true,
+  );
+
+  const third = (
+    await propose({
+      baseRevision: 3,
+      summary: "换标签",
+      patch: { tags: ["验证"] },
     })
   ).json<{ id: number }>();
   const discarded = await app.inject({
@@ -604,12 +656,13 @@ it("stores Agent edits as proposals and applies them with revision guards", asyn
       "/api/personas/" +
       personaId +
       "/library-proposals/" +
-      second.id +
+      third.id +
       "/discard",
   });
   expect(discarded.statusCode).toBe(200);
   expect(discarded.json().proposal.status).toBe("discarded");
-  expect((await app.inject(itemUrl)).json().title).toBe(
-    "Agent proposal draft",
-  );
+  expect((await app.inject(itemUrl)).json()).toMatchObject({
+    title: "新标题",
+    notes: "用户补充",
+  });
 });
