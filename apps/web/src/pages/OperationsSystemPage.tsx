@@ -241,19 +241,17 @@ export function OperationsSystemPage() {
   const saveSite = () => {
     void save(
       {
-        site: siteOn
-          ? {
-              ...(data?.integrations.site ?? {}),
-              enabled: true,
-              name: siteFields.name,
-              base: siteFields.base,
-              adminPath: siteFields.adminPath,
-              coursesApi: siteFields.coursesApi,
-              dashboardApi: siteFields.dashboardApi,
-              coursePath: siteFields.coursePath,
-              logo: siteFields.logo,
-            }
-          : null,
+        site: {
+          ...(data?.integrations.site ?? {}),
+          enabled: siteOn,
+          name: siteFields.name,
+          base: siteFields.base,
+          adminPath: siteFields.adminPath,
+          coursesApi: siteFields.coursesApi,
+          dashboardApi: siteFields.dashboardApi,
+          coursePath: siteFields.coursePath,
+          logo: siteFields.logo,
+        },
       },
       "站点设置已保存",
     );

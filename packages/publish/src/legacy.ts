@@ -63,6 +63,12 @@ const STATE_CN: Record<string, string> = {
   skipped: "已跳过",
 };
 
+function siteActive(
+  site: Record<string, unknown> | null | undefined,
+): boolean {
+  return Boolean(site && site.enabled !== false);
+}
+
 const DAY = 864e5;
 const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -250,9 +256,9 @@ export class PublishLegacyService {
         views: sample.views,
       })),
       platforms: this.platforms(),
-      siteOn: Boolean(site),
-      siteSalesOnly: Boolean(site?.salesOnly),
-      siteName: String(site?.name ?? ""),
+      siteOn: siteActive(site),
+      siteSalesOnly: siteActive(site) && Boolean(site?.salesOnly),
+      siteName: siteActive(site) ? String(site?.name ?? "") : "",
       accountTraffic,
       accountError,
       now: new Date().toISOString(),
@@ -312,11 +318,12 @@ export class PublishLegacyService {
     const sum = (key: "total" | "today" | "week") =>
       platforms.reduce((total, row) => total + row[key], 0);
     const site = settings.site;
+    const activeSite = siteActive(site);
     const siteDay =
-      site?.salesOnly
+      activeSite && site?.salesOnly
         ? (this.repo.siteDaily(400).at(-1)?.day ?? today)
         : today;
-    const days = site
+    const days = activeSite
       ? this.repo
           .siteDaily(400)
           .filter(
@@ -370,8 +377,8 @@ export class PublishLegacyService {
             ),
           }
         : null,
-      site: site
-        ? site.salesOnly
+      site: activeSite
+        ? site?.salesOnly
           ? {
               name: site.name,
               salesOnly: true,
@@ -385,7 +392,7 @@ export class PublishLegacyService {
                   : null,
             }
           : {
-              name: site.name,
+              name: site?.name ?? "",
               users: zsz?.total ?? null,
               reg: days.reduce(
                 (total, day) => total + (day.reg ?? 0),
@@ -409,8 +416,8 @@ export class PublishLegacyService {
   convert() {
     const settings = this.config.get();
     const site = settings.site;
-    const siteOn = Boolean(site);
-    const siteSalesOnly = Boolean(site?.salesOnly);
+    const siteOn = siteActive(site);
+    const siteSalesOnly = siteOn && Boolean(site?.salesOnly);
     const days = this.repo.siteDaily(400);
     const sales =
       siteOn && siteSalesOnly
@@ -435,8 +442,8 @@ export class PublishLegacyService {
         .map((episode) => this.view(episode)),
       siteOn,
       siteSalesOnly,
-      siteName: String(site?.name ?? ""),
-      siteLogo: Boolean(site?.logo),
+      siteName: siteOn ? String(site?.name ?? "") : "",
+      siteLogo: siteOn && Boolean(site?.logo),
       learn: settings.learnLinks === false ? "" : LEARN_URL,
       site: {
         days,
@@ -463,7 +470,7 @@ export class PublishLegacyService {
       (day) => day.day >= cutoff,
     );
     const summary =
-      site && !site.salesOnly
+      siteActive(site) && !site?.salesOnly
         ? {
             reg: recentSiteDays.reduce(
               (total, day) => total + (day.reg ?? 0),
@@ -483,9 +490,9 @@ export class PublishLegacyService {
         .map((episode) => this.view(episode)),
       feed: this.feed(),
       actions: [],
-      siteOn: Boolean(site),
-      siteName: String(site?.name ?? ""),
-      siteSalesOnly: Boolean(site?.salesOnly),
+      siteOn: siteActive(site),
+      siteName: siteActive(site) ? String(site?.name ?? "") : "",
+      siteSalesOnly: siteActive(site) && Boolean(site?.salesOnly),
       siteError: this.repo.getMeta("siteError") ?? "",
       integrations: {
         feishu: {
@@ -494,8 +501,8 @@ export class PublishLegacyService {
           lastTest: this.metaJson("integrations.feishu.lastTest"),
         },
         site: {
-          enabled: Boolean(site),
-          salesOnly: Boolean(site?.salesOnly),
+          enabled: siteActive(site),
+          salesOnly: siteActive(site) && Boolean(site?.salesOnly),
           shopName: String(site?.shopName ?? ""),
           name: String(site?.name ?? ""),
           base: String(site?.base ?? ""),
@@ -575,8 +582,8 @@ export class PublishLegacyService {
   async board() {
     const settings = this.config.get();
     const site = settings.site;
-    const siteOn = Boolean(site);
-    const siteSalesOnly = Boolean(site?.salesOnly);
+    const siteOn = siteActive(site);
+    const siteSalesOnly = siteOn && Boolean(site?.salesOnly);
     const days = this.repo.siteDaily(400);
     const sales =
       siteOn && siteSalesOnly
@@ -598,8 +605,8 @@ export class PublishLegacyService {
       name: settings.name,
       siteOn,
       siteSalesOnly,
-      siteName: String(site?.name ?? ""),
-      siteLogo: Boolean(site?.logo),
+      siteName: siteOn ? String(site?.name ?? "") : "",
+      siteLogo: siteOn && Boolean(site?.logo),
       learn: settings.learnLinks === false ? "" : LEARN_URL,
       driver: settings.driver,
       episodes: this.repo
@@ -842,9 +849,13 @@ export class PublishLegacyService {
       views,
       inter,
       campaign,
-      siteOn: Boolean(this.config.get().site),
-      siteSalesOnly: Boolean(this.config.get().site?.salesOnly),
-      siteName: String(this.config.get().site?.name ?? ""),
+      siteOn: siteActive(this.config.get().site),
+      siteSalesOnly:
+        siteActive(this.config.get().site) &&
+        Boolean(this.config.get().site?.salesOnly),
+      siteName: siteActive(this.config.get().site)
+        ? String(this.config.get().site?.name ?? "")
+        : "",
       platforms: this.platforms(),
     };
   }
@@ -871,7 +882,8 @@ export class PublishLegacyService {
       (platform) =>
         !disabled.has(platform) &&
         (platform !== "wechat" || hasWechat) &&
-        (platform !== "zsz" || (Boolean(site) && !site?.salesOnly)),
+        (platform !== "zsz" ||
+          (siteActive(site) && !site?.salesOnly)),
     );
   }
 
@@ -930,8 +942,12 @@ export class PublishLegacyService {
   }
 
   private platformName(platform: string): string {
-    if (platform === "zsz")
-      return String(this.config.get().site?.name ?? NAMES.zsz);
+    if (platform === "zsz") {
+      const site = this.config.get().site;
+      return siteActive(site)
+        ? String(site?.name ?? NAMES.zsz ?? "知识站")
+        : (NAMES.zsz ?? "知识站");
+    }
     return NAMES[platform] ?? platform;
   }
 
