@@ -4,6 +4,8 @@ import { createCoreServices, type CoreServices } from "@maitian/core";
 import { AgentService } from "@maitian/agent";
 import type { AppConfig } from "./config.js";
 import { seedDemo } from "./demo.js";
+import { JobRunner } from "./jobs.js";
+import { Scheduler } from "./scheduler.js";
 
 export interface AppContext {
   config: AppConfig;
@@ -12,6 +14,8 @@ export interface AppContext {
   media: MediaArchive;
   core: CoreServices;
   agent: AgentService;
+  jobRunner: JobRunner;
+  scheduler: Scheduler;
 }
 
 export function createContext(config: AppConfig): AppContext {
@@ -28,9 +32,15 @@ export function createContext(config: AppConfig): AppContext {
     timeoutMs: config.datax.timeoutMs,
     source: "maitian-server",
   });
-  const core = createCoreServices(db, datax);
+  const core = createCoreServices(db, datax, {
+    dataDir: config.dataDir,
+    attachmentLimits: config.attachments,
+  });
   core.personas.ensureDefault();
   const media = new MediaArchive(config.dataDir, core.repositories.archive);
   const agent = new AgentService(config.agent, core, core.agentRuns);
-  return { config, db, datax, media, core, agent };
+  const jobRunner = new JobRunner(core.jobs, core);
+  core.cancelJob = (id) => jobRunner.cancel(id);
+  const scheduler = new Scheduler(core, core.schedules);
+  return { config, db, datax, media, core, agent, jobRunner, scheduler };
 }

@@ -5,11 +5,23 @@ import { HttpError, notFound } from "../http.js";
 
 const chatBody = z.object({
   personaId: z.string().min(1),
+  contentId: z.number().int().positive().optional(),
   messages: z
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
         content: z.string(),
+        images: z.array(z.string().max(12_000_000)).max(6).optional(),
+        references: z
+          .array(
+            z.object({
+              type: z.enum(["benchmark", "library", "post"]),
+              id: z.string().max(120),
+              label: z.string().max(200).optional(),
+            }),
+          )
+          .max(20)
+          .optional(),
       }),
     )
     .min(1),
@@ -23,7 +35,7 @@ export function registerAgentRoutes(
     const parsed = chatBody.safeParse(request.body);
     if (!parsed.success)
       throw new HttpError(400, "invalid chat request", parsed.error.issues);
-    const { personaId, messages } = parsed.data;
+    const { personaId, messages, contentId } = parsed.data;
     if (!ctx.core.personas.get(personaId))
       notFound(`persona not found: ${personaId}`);
     if (ctx.config.demo) {
@@ -67,6 +79,7 @@ export function registerAgentRoutes(
       await ctx.agent.run({
         personaId,
         messages,
+        contentId,
         signal: controller.signal,
         onEvent: (event) => send(event.type, event),
       });

@@ -18,6 +18,10 @@ import { registerOperations } from "./operations.js";
 import { REPO_ROOT } from "./config.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerContentRoutes } from "./routes/content.js";
+import { registerMcpRoute } from "./routes/mcp.js";
+import { registerJobRoutes } from "./routes/jobs.js";
+import { registerAttachmentRoutes } from "./routes/attachments.js";
+import { registerScheduleRoutes } from "./routes/schedules.js";
 
 export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
@@ -25,7 +29,7 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
       level: process.env.LOG_LEVEL ?? "info",
       redact: ["req.url", "req.headers.authorization", "req.headers.cookie"],
     },
-    bodyLimit: 5 * 1024 * 1024,
+    bodyLimit: 16 * 1024 * 1024,
   });
 
   await app.register(cors, {
@@ -40,6 +44,10 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
     agentConfigured: ctx.config.demo || ctx.agent.configured,
     personas: ctx.core.personas.list().length,
     dataDir: ctx.config.dataDir,
+    mcp: {
+      url: "/mcp",
+      tokenRequired: Boolean(ctx.config.mcp.token),
+    },
     time: new Date().toISOString(),
   }));
 
@@ -52,6 +60,10 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerMediaRoutes(app, ctx);
   registerConversationRoutes(app, ctx);
   registerContentRoutes(app, ctx);
+  registerJobRoutes(app, ctx);
+  registerAttachmentRoutes(app, ctx);
+  registerScheduleRoutes(app, ctx);
+  registerMcpRoute(app, ctx);
   await registerOperations(app, { demo: ctx.config.demo });
 
   const webDist = path.join(REPO_ROOT, "apps", "web", "dist");

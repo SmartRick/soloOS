@@ -5,7 +5,20 @@ import type { AppContext } from "../context.js";
 import { HttpError } from "../http.js";
 
 const params = z.object({ personaId: z.string().min(1), id: z.uuid().optional() });
-const bodySchema = z.object({ revision: z.number().int().nonnegative(), messages: z.array(z.object({ id: z.string().min(1).max(100), role: z.enum(["user", "assistant"]), content: z.string().max(100_000), createdAt: z.iso.datetime() })).max(500) });
+const bodySchema = z.object({
+  revision: z.number().int().nonnegative(),
+  messages: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(100_000),
+        images: z.array(z.string().max(12_000_000)).max(6).optional(),
+        createdAt: z.iso.datetime(),
+      }),
+    )
+    .max(500),
+});
 export function registerConversationRoutes(app: FastifyInstance, ctx: AppContext): void {
   const repo = new ConversationRepository(ctx.db);
   const scope = (raw: unknown) => { const value = params.parse(raw); if (!ctx.core.personas.get(value.personaId)) throw new HttpError(404, `persona not found: ${value.personaId}`); return value; };

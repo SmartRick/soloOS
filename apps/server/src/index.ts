@@ -5,9 +5,13 @@ import { createContext } from "./context.js";
 const config = loadConfig();
 const ctx = createContext(config);
 const app = await createApp(ctx);
+ctx.jobRunner.start();
+ctx.scheduler.start();
 
 const shutdown = async (signal: string) => {
   app.log.info(`received ${signal}, shutting down`);
+  ctx.scheduler.stop();
+  ctx.jobRunner.stop();
   await app.close();
   ctx.db.close();
   process.exit(0);

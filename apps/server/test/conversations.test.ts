@@ -24,11 +24,12 @@ it("persists history per persona, rejects stale writes and never resurrects dele
   const base = "/api/personas/demo-novel/conversations";
   expect((await app.inject(base)).json().items).toHaveLength(3);
   const created = (await app.inject({ method: "POST", url: base })).json();
-  const messages = [{ id: "user-1", role: "user", content: "黄金三章怎么写？", createdAt: new Date().toISOString() }, { id: "assistant-1", role: "assistant", content: "先明确人物的目标。", createdAt: new Date().toISOString() }];
+  const messages = [{ id: "user-1", role: "user", content: "黄金三章怎么写？", images: ["data:image/png;base64,iVBORw0KGgo="], createdAt: new Date().toISOString() }, { id: "assistant-1", role: "assistant", content: "先明确人物的目标。", createdAt: new Date().toISOString() }];
   const save = (revision: number) => app!.inject({ method: "PATCH", url: `${base}/${created.id}`, payload: { revision, messages } });
   const result = await save(0);
   expect(result.statusCode).toBe(200);
   expect(result.json().title).toBe("黄金三章怎么写？");
+  expect(result.json().messages[0].images).toEqual(["data:image/png;base64,iVBORw0KGgo="]);
   expect(result.json().revision).toBe(1);
   expect((await save(0)).statusCode).toBe(409);
   expect((await app.inject(`/api/personas/demo-creator/conversations/${created.id}`)).statusCode).toBe(404);

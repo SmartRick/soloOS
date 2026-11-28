@@ -43,6 +43,7 @@ export function registerBenchmarkRoutes(
     return {
       benchmark,
       posts,
+      trend: ctx.core.benchmarks.trend(benchmark.id, 30),
       stats: {
         totalPosts: posts.length,
         totalLikes: posts.reduce(

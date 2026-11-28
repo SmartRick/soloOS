@@ -1,11 +1,26 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { libraryItemInputSchema, platformSchema } from "@maitian/shared";
+import {
+  libraryFolderInputSchema,
+  libraryItemInputSchema,
+  platformSchema,
+  LIBRARY_STATUSES,
+} from "@maitian/shared";
+import { LibraryRevisionConflictError } from "@maitian/db";
 import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
 
 const personaParams = z.object({ id: z.string().min(1) });
 const itemParams = z.object({ id: z.coerce.number().int().positive() });
+const folderParams = z.object({
+  personaId: z.string().min(1),
+  id: z.coerce.number().int().positive(),
+});
+const versionParams = z.object({
+  personaId: z.string().min(1),
+  id: z.coerce.number().int().positive(),
+  versionId: z.coerce.number().int().positive(),
+});
 
 const insightInput = z.object({
   personaId: z.string().min(1),
@@ -17,15 +32,21 @@ const insightInput = z.object({
 });
 
 const libraryPatch = z.object({
-  status: z
-    .enum(["inbox", "saved", "selected", "scripting", "used", "archived"])
-    .optional(),
+  status: z.enum(LIBRARY_STATUSES).optional(),
   title: z.string().max(200).optional(),
   angle: z.string().max(1000).optional(),
-  notes: z.string().max(30000).optional(),
+  body: z.string().max(200000).optional(),
+  notes: z.string().max(200000).optional(),
   tags: z.array(z.string().max(40)).max(30).optional(),
   episodeId: z.string().max(120).optional(),
   platform: platformSchema.nullable().optional(),
+  folderId: z.number().int().positive().nullable().optional(),
+  expectedRevision: z.number().int().nonnegative().optional(),
+});
+
+const folderPatch = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  color: z.string().trim().max(20).optional(),
 });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -33,6 +54,20 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!result.success)
     throw new HttpError(400, "invalid request", result.error.issues);
   return result.data;
+}
+
+function ownedItem(ctx: AppContext, personaId: string, id: number) {
+  const item = ctx.core.library.get(id);
+  if (!item || item.personaId !== personaId)
+    throw new HttpError(404, "内容不存在或不属于当前画像");
+  return item;
+}
+
+function ownedFolder(ctx: AppContext, personaId: string, id: number) {
+  const folder = ctx.core.library.getFolder(id);
+  if (!folder || folder.personaId !== personaId)
+    throw new HttpError(404, "文件夹不存在或不属于当前画像");
+  return folder;
 }
 
 export function registerLibraryRoutes(
@@ -46,18 +81,26 @@ export function registerLibraryRoutes(
         id: z.coerce.number().int().positive(),
       })
       .parse(request.params);
-    const item = ctx.core.library.get(id);
-    if (!item || item.personaId !== personaId)
-      throw new HttpError(404, "内容不存在或不属于当前画像");
-    const patch = parse(libraryPatch, request.body);
+    const item = ownedItem(ctx, personaId, id);
+    const { expectedRevision, ...patch } = parse(libraryPatch, request.body);
     if (
       item.postId &&
       patch.platform !== undefined &&
       patch.platform !== item.platform
     )
       throw new HttpError(400, "来源平台不可修改");
-    return ctx.core.library.update(id, patch);
+    try {
+      return ctx.core.library.update(id, patch, {
+        expectedRevision,
+        source: "user",
+      });
+    } catch (error) {
+      if (error instanceof LibraryRevisionConflictError)
+        throw new HttpError(409, error.message);
+      throw error;
+    }
   });
+
   app.get("/api/personas/:personaId/library/:id", async (request) => {
     const { personaId, id } = z
       .object({
@@ -65,11 +108,53 @@ export function registerLibraryRoutes(
         id: z.coerce.number().int().positive(),
       })
       .parse(request.params);
-    const item = ctx.core.library.get(id);
-    if (!item || item.personaId !== personaId)
-      throw new HttpError(404, "内容不存在或不属于当前画像");
-    return item;
+    return ownedItem(ctx, personaId, id);
   });
+
+  app.get("/api/personas/:personaId/library/:id/versions", async (request) => {
+    const { personaId, id } = z
+      .object({
+        personaId: z.string().min(1),
+        id: z.coerce.number().int().positive(),
+      })
+      .parse(request.params);
+    ownedItem(ctx, personaId, id);
+    return { items: ctx.core.library.listVersions(id) };
+  });
+
+  app.post(
+    "/api/personas/:personaId/library/:id/versions/:versionId/restore",
+    async (request) => {
+      const { personaId, id, versionId } = parse(
+        versionParams,
+        request.params,
+      );
+      const item = ownedItem(ctx, personaId, id);
+      const version = ctx.core.library.version(id, versionId);
+      if (!version)
+        throw new HttpError(404, "版本不存在");
+      try {
+        return ctx.core.library.update(
+          id,
+          {
+            title: version.title,
+            angle: version.angle,
+            body: version.body,
+            notes: version.notes,
+            status: version.status,
+            tags: version.tags,
+            folderId: version.folderId,
+          },
+          { expectedRevision: item.revision, source: "restore" },
+        );
+      } catch (error) {
+        if (error instanceof LibraryRevisionConflictError)
+          throw new HttpError(409, error.message);
+        throw error;
+      }
+    },
+  );
+
   app.get("/api/personas/:id/library", async (request) => {
     const { id } = parse(personaParams, request.params);
     if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
@@ -86,7 +171,7 @@ export function registerLibraryRoutes(
 
   app.patch("/api/library/:id", async (request) => {
     const { id } = parse(itemParams, request.params);
-    const patch = parse(libraryPatch, request.body);
+    const { expectedRevision, ...patch } = parse(libraryPatch, request.body);
     const existing = ctx.core.library.get(id);
     if (
       existing?.postId &&
@@ -94,10 +179,70 @@ export function registerLibraryRoutes(
       patch.platform !== existing.platform
     )
       throw new HttpError(400, "来源平台不可修改");
-    const item = ctx.core.library.update(id, patch);
-    if (!item) notFound(`library item not found: ${id}`);
-    return item;
+    try {
+      const item = ctx.core.library.update(id, patch, {
+        expectedRevision,
+        source: "user",
+      });
+      if (!item) notFound(`library item not found: ${id}`);
+      return item;
+    } catch (error) {
+      if (error instanceof LibraryRevisionConflictError)
+        throw new HttpError(409, error.message);
+      throw error;
+    }
   });
+
+  app.get("/api/personas/:id/library-folders", async (request) => {
+    const { id } = parse(personaParams, request.params);
+    if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
+    return { items: ctx.core.library.listFolders(id) };
+  });
+
+  app.post("/api/personas/:id/library-folders", async (request, reply) => {
+    const { id } = parse(personaParams, request.params);
+    if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
+    const input = parse(libraryFolderInputSchema, {
+      ...(request.body as object),
+      personaId: id,
+    });
+    if (ctx.core.library.findFolderByName(id, input.name))
+      throw new HttpError(409, "同名文件夹已存在");
+    try {
+      return reply
+        .status(201)
+        .send(ctx.core.library.createFolder(id, input.name, input.color));
+    } catch (error) {
+      if (/UNIQUE|constraint/i.test(String(error)))
+        throw new HttpError(409, "同名文件夹已存在");
+      throw error;
+    }
+  });
+
+  app.patch(
+    "/api/personas/:personaId/library-folders/:id",
+    async (request) => {
+      const { personaId, id } = parse(folderParams, request.params);
+      ownedFolder(ctx, personaId, id);
+      const patch = parse(folderPatch, request.body);
+      if (
+        patch.name &&
+        ctx.core.library.findFolderByName(personaId, patch.name)?.id !== id
+      )
+        throw new HttpError(409, "同名文件夹已存在");
+      return ctx.core.library.updateFolder(id, patch);
+    },
+  );
+
+  app.delete(
+    "/api/personas/:personaId/library-folders/:id",
+    async (request, reply) => {
+      const { personaId, id } = parse(folderParams, request.params);
+      ownedFolder(ctx, personaId, id);
+      ctx.core.library.deleteFolder(id);
+      return reply.status(204).send();
+    },
+  );
 
   app.get("/api/personas/:id/insights", async (request) => {
     const { id } = parse(personaParams, request.params);

@@ -245,12 +245,12 @@ it("persists and clears the target platform for manually created drafts", async 
   const changed = await app.inject({
     method: "PATCH",
     url,
-    payload: { platform: "bilibili", status: "selected" },
+    payload: { platform: "bilibili", status: "scripting" },
   });
   expect(changed.statusCode).toBe(200);
   expect(changed.json()).toMatchObject({
     platform: "bilibili",
-    status: "selected",
+    status: "scripting",
     kind: "topic",
   });
   await app.inject({ method: "PATCH", url, payload: { platform: null } });
@@ -361,4 +361,101 @@ it("updates own account settings with ownership checks and clears optional brows
     chromeProfile: null,
     enabled: true,
   });
+});
+
+
+it("versions drafts, rejects stale writes, and keeps folders scoped to the persona", async () => {
+  const personaId = "demo-creator";
+  const created = (
+    await app.inject({
+      method: "POST",
+      url: "/api/library",
+      payload: { personaId, title: "Versioned draft" },
+    })
+  ).json<LibraryItem>();
+  const url = "/api/personas/" + personaId + "/library/" + created.id;
+  expect(created.revision).toBe(0);
+  expect(created.body).toBe("");
+
+  const first = await app.inject({
+    method: "PATCH",
+    url,
+    payload: {
+      body: "First draft body",
+      status: "scripting",
+      expectedRevision: 0,
+    },
+  });
+  expect(first.statusCode).toBe(200);
+  expect(first.json()).toMatchObject({
+    body: "First draft body",
+    status: "scripting",
+    revision: 1,
+  });
+
+  const stale = await app.inject({
+    method: "PATCH",
+    url,
+    payload: { body: "Stale overwrite", expectedRevision: 0 },
+  });
+  expect(stale.statusCode).toBe(409);
+  expect((await app.inject(url)).json().body).toBe("First draft body");
+
+  const versions = (
+    await app.inject({ url: url + "/versions" })
+  ).json<{ items: Array<{ id: number; revision: number; body: string }> }>();
+  expect(versions.items.map((item) => item.revision)).toEqual([1, 0]);
+  const restored = await app.inject({
+    method: "POST",
+    url: url + "/versions/" + versions.items[1]!.id + "/restore",
+  });
+  expect(restored.statusCode).toBe(200);
+  expect(restored.json()).toMatchObject({
+    body: "",
+    revision: 2,
+    status: "saved",
+  });
+
+  const folder = (
+    await app.inject({
+      method: "POST",
+      url: "/api/personas/" + personaId + "/library-folders",
+      payload: { name: "Folder A" },
+    })
+  ).json<{ id: number; itemCount: number }>();
+  const moved = await app.inject({
+    method: "PATCH",
+    url,
+    payload: { folderId: folder.id, expectedRevision: 2 },
+  });
+  expect(moved.json()).toMatchObject({ folderId: folder.id, revision: 3 });
+  const folders = (
+    await app.inject({ url: "/api/personas/" + personaId + "/library-folders" })
+  ).json<{ items: Array<{ id: number; name: string; itemCount: number }> }>();
+  expect(folders.items.find((item) => item.id === folder.id)?.itemCount).toBe(1);
+
+  expect(
+    (
+      await app.inject({
+        method: "PATCH",
+        url,
+        payload: { status: "selected" },
+      })
+    ).statusCode,
+  ).toBe(400);
+  expect(
+    (
+      await app.inject({
+        url:
+          "/api/personas/demo-novel/library/" + created.id + "/versions",
+      })
+    ).statusCode,
+  ).toBe(404);
+
+  await app.inject({
+    method: "DELETE",
+    url:
+      "/api/personas/" + personaId + "/library-folders/" + folder.id,
+  });
+  expect((await app.inject(url)).json().folderId).toBeNull();
 });

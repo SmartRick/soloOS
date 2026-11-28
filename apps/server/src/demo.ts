@@ -24,6 +24,8 @@ export function seedDemo(db: DB, dataDir: string): void {
   if (db.prepare("SELECT value FROM meta WHERE key='demo-seed-v1'").get()) {
     db.prepare("UPDATE OR IGNORE datax_spend SET day=? WHERE day<>?").run(spendDay, spendDay);
     seedDemoConversations(db);
+    seedDemoHistory(db);
+    seedDemoAnalysis(db);
     return;
   }
   const archiveDir = path.join(dataDir, "archive", "demo");
@@ -52,6 +54,8 @@ export function seedDemo(db: DB, dataDir: string): void {
         insert("post_authors", { platform, author_id: authorId, name, handle: `sample_${authorIndex}`, bio: "记录创作过程，分享实践经验。演示账号。", followers, following: 128, posts_count: 36 + authorIndex * 17, tier: "micro", url: "https://example.com", raw_json: "{}", last_synced_at: now });
         insert("benchmark_accounts", { persona_id: topic.id, platform, author_id: authorId, name, url: "https://example.com", followers, tier: "micro", tags: JSON.stringify(["演示", topic.vertical]), note: "用于观察标题、封面与内容结构的演示账号", last_profile_at: now, last_posts_at: now, created_at: now });
       }
+      const folderBenchmark = insert("library_folders", { persona_id: topic.id, name: "对标素材", color: "", created_at: now, updated_at: now });
+      const folderOriginal = insert("library_folders", { persona_id: topic.id, name: "原创选题", color: "", created_at: now, updated_at: now });
       for (const [index, title] of topic.titles.entries()) {
         const authorIndex = index % 4;
         const platform = authorIndex % 2 ? "douyin" : "xiaohongshu";
@@ -68,7 +72,10 @@ export function seedDemo(db: DB, dataDir: string): void {
         insert("post_metrics", { platform, post_id: postId, collected_at: now, views: platform === "douyin" ? 18732 + index * 17412 : null, likes, comments: 72 + index * 28, favorites: 639 + index * 391, shares: 48 + index * 31 });
         insert("recommendations", { persona_id: topic.id, day, platform, post_id: postId, score: 94.7 - index * 2.3,
           reasons_json: JSON.stringify([{ code: "topic_match", label: `命中画像关键词「${topic.keywords[index % 3]}」`, weight: .4, evidence: { keywords: topic.keywords } }, { code: "high_engagement", label: `${likes.toLocaleString("zh-CN")} 次点赞，收藏 ${639 + index * 391} 次，适合观察内容结构`, weight: .3, evidence: { likes } }]), status: "new", created_at: now });
-        if (index < 6) insert("library_items", { persona_id: topic.id, kind: index < 3 ? "inspiration" : "topic", status: ["saved", "saved", "inbox", "selected", "scripting", "used"][index]!, title, angle: "用自己的实践和读者问题，重新组织一个具体案例。", notes: "保留结构参考，补上自己的素材与验证过程。演示条目。", tags: JSON.stringify(topic.keywords.slice(0, 2)), platform, post_id: postId, created_at: now, updated_at: now });
+        if (index < 6) {
+          const status = ["saved", "saved", "saved", "scripting", "scripting", "used"][index]!;
+          insert("library_items", { persona_id: topic.id, kind: status === "saved" ? "inspiration" : "topic", status, title, angle: "用自己的实践和读者问题，重新组织一个具体案例。", body: index >= 3 ? `开头先用一个具体问题抓住读者，再把「${title}」拆成三个可执行步骤，最后用一个自己的失败案例收束。这里是可以继续编辑的演示稿件。` : "", notes: "保留结构参考，补上自己的素材与验证过程。演示条目。", tags: JSON.stringify(topic.keywords.slice(0, 2)), platform, post_id: postId, folder_id: index < 3 ? folderBenchmark : folderOriginal, cover_url: `/api/archive/media/${mediaId}/file`, revision: 0, created_at: now, updated_at: now });
+        }
       }
     }
     for (let index = 0; index < 8; index++) {
@@ -84,6 +91,141 @@ export function seedDemo(db: DB, dataDir: string): void {
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
   seedDemoConversations(db);
+  seedDemoHistory(db);
+  seedDemoAnalysis(db);
+}
+
+function demoDay(offset: number): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    new Date(Date.now() - offset * 86_400_000),
+  );
+}
+
+function seedDemoHistory(db: DB): void {
+  const authors = db.prepare(
+    "SELECT platform, author_id, followers, posts_count FROM post_authors",
+  ).all() as Array<{ platform: string; author_id: string; followers: number | null; posts_count: number | null }>;
+  if (authors.length) {
+    const hasAuthors = db.prepare("SELECT 1 FROM author_snapshots LIMIT 1").get();
+    if (!hasAuthors) {
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO author_snapshots(day,platform,author_id,followers,posts_count,recorded_at) VALUES (?,?,?,?,?,?)",
+      );
+      for (const author of authors) {
+        const base = author.followers ?? 1000;
+        for (let offset = 13; offset >= 0; offset--) {
+          const growth = 1 - offset * 0.006;
+          insert.run(
+            demoDay(offset),
+            author.platform,
+            author.author_id,
+            Math.max(0, Math.round(base * growth)),
+            Math.max(0, Math.round((author.posts_count ?? 20) - offset * 0.4)),
+            new Date().toISOString(),
+          );
+        }
+      }
+    }
+  }
+  const posts = db.prepare(
+    `SELECT p.platform, p.post_id,
+       (SELECT views FROM post_metrics m WHERE m.platform=p.platform AND m.post_id=p.post_id ORDER BY collected_at DESC LIMIT 1) AS views,
+       (SELECT likes FROM post_metrics m WHERE m.platform=p.platform AND m.post_id=p.post_id ORDER BY collected_at DESC LIMIT 1) AS likes,
+       (SELECT comments FROM post_metrics m WHERE m.platform=p.platform AND m.post_id=p.post_id ORDER BY collected_at DESC LIMIT 1) AS comments,
+       (SELECT favorites FROM post_metrics m WHERE m.platform=p.platform AND m.post_id=p.post_id ORDER BY collected_at DESC LIMIT 1) AS favorites,
+       (SELECT shares FROM post_metrics m WHERE m.platform=p.platform AND m.post_id=p.post_id ORDER BY collected_at DESC LIMIT 1) AS shares
+     FROM posts p`,
+  ).all() as Array<{
+    platform: string;
+    post_id: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+  }>;
+  if (!posts.length) return;
+  const hasPosts = db.prepare("SELECT 1 FROM post_snapshots LIMIT 1").get();
+  if (hasPosts) return;
+  const insert = db.prepare(
+    "INSERT OR IGNORE INTO post_snapshots(day,platform,post_id,views,likes,comments,favorites,shares) VALUES (?,?,?,?,?,?,?,?)",
+  );
+  for (const [index, post] of posts.entries()) {
+    for (let offset = 13; offset >= 0; offset--) {
+      const factor = 0.25 + (13 - offset) * 0.055 + (index % 4) * 0.01;
+      insert.run(
+        demoDay(offset),
+        post.platform,
+        post.post_id,
+        post.views == null ? null : Math.round(post.views * Math.min(1, factor)),
+        post.likes == null ? null : Math.round(post.likes * Math.min(1, factor)),
+        post.comments == null ? null : Math.round(post.comments * Math.min(1, factor)),
+        post.favorites == null ? null : Math.round(post.favorites * Math.min(1, factor)),
+        post.shares == null ? null : Math.round(post.shares * Math.min(1, factor)),
+      );
+    }
+  }
+}
+
+function seedDemoAnalysis(db: DB): void {
+  const posts = db.prepare(
+    "SELECT platform, post_id, title, text, duration FROM posts ORDER BY published_at DESC",
+  ).all() as Array<{ platform: string; post_id: string; title: string; text: string; duration: number | null }>;
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO content_analysis
+      (platform, post_id, version, model, transcript, srt, features_json, analysis_json, confidence, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+  );
+  for (const post of posts) {
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM content_analysis WHERE platform=? AND post_id=? AND version='v1'",
+        )
+        .get(post.platform, post.post_id)
+    )
+      continue;
+    const lines = (post.text || post.title).split(/[。！？]/).map((line) => line.trim()).filter(Boolean);
+    const segments = lines.slice(0, 6).map((line, index) => ({
+      start: index * 6 + 0.5,
+      end: index * 6 + 5.5,
+      text: line,
+      speaker: null,
+    }));
+    if (!segments.length) continue;
+    const transcript = segments.map((segment) => segment.text).join("\n");
+    const srt = segments.map((segment, index) => {
+      const format = (seconds: number) =>
+        `00:00:${String(Math.floor(seconds)).padStart(2, "0")},000`;
+      return `${index + 1}\n${format(segment.start)} --> ${format(segment.end)}\n${segment.text}\n`;
+    }).join("\n");
+    const features = {
+      duration: post.duration ?? segments.at(-1)!.end,
+      segmentCount: segments.length,
+      wordCount: transcript.replace(/\s/g, "").length,
+      hookType: /[?？]|为什么|怎么/.test(segments[0]!.text) ? "提问" : "陈述",
+      titleLength: post.title.length,
+      hasNumbers: /\d/.test(transcript),
+      hasQuestion: /[?？]/.test(transcript),
+      source: "demo",
+    };
+    const analysis = {
+      hook: { type: features.hookType, firstLine: segments[0]!.text, why: "演示数据" },
+      structure: segments.map((segment, index) => ({
+        part: index === 0 ? "hook" : index === segments.length - 1 ? "cta" : "body",
+        range: `${segment.start.toFixed(1)}-${segment.end.toFixed(1)}s`,
+        summary: segment.text,
+      })),
+      transcriptSource: "demo",
+      duration: features.duration,
+      wordCount: features.wordCount,
+      hasCta: false,
+      lastLine: segments.at(-1)!.text,
+      replicability: "演示占位",
+      confidence: 0.5,
+    };
+    insert.run(post.platform, post.post_id, "v1", "demo-transcript", transcript, srt, JSON.stringify(features), JSON.stringify(analysis), 0.5, new Date().toISOString());
+  }
 }
 
 function seedDemoConversations(db: DB) {

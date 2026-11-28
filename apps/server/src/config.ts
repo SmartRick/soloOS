@@ -31,6 +31,14 @@ export interface AppConfig {
     apiKey: string;
     baseUrl: string;
   };
+  mcp: {
+    token: string;
+  };
+  attachments: {
+    maxTotalBytes: number;
+    maxConversationBytes: number;
+    maxFileBytes: number;
+  };
 }
 
 export function loadConfig(): AppConfig {
@@ -55,9 +63,20 @@ export function loadConfig(): AppConfig {
     },
     agent: {
       provider: process.env.AGENT_PROVIDER ?? "deepseek",
-      model: process.env.AGENT_MODEL ?? "deepseek-chat",
+      model: process.env.AGENT_MODEL ?? "deepseek-flash",
       apiKey: demo ? "" : process.env.AGENT_API_KEY ?? "",
       baseUrl: process.env.AGENT_BASE_URL ?? "",
+    },
+    mcp: {
+      token: process.env.MAITIAN_MCP_TOKEN ?? "",
+    },
+    attachments: {
+      maxTotalBytes:
+        envNumber("MAITIAN_ATTACHMENT_TOTAL_MB", 512) * 1024 * 1024,
+      maxConversationBytes:
+        envNumber("MAITIAN_ATTACHMENT_CONVERSATION_MB", 64) * 1024 * 1024,
+      maxFileBytes:
+        envNumber("MAITIAN_ATTACHMENT_FILE_MB", 8) * 1024 * 1024,
     },
   };
 }
