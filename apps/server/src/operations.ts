@@ -11,6 +11,20 @@ const ENDPOINTS = new Map([
   ["cover", "/cover"], ["shot", "/shot"], ["site-logo", "/site-logo"],
 ]);
 
+type OperationsStatusCode =
+  | "ready"
+  | "not_configured"
+  | "demo_prepare_failed"
+  | "worker_failed"
+  | "stopped";
+
+interface OperationsStatus {
+  available: boolean;
+  demo: boolean;
+  code: OperationsStatusCode;
+  message: string;
+}
+
 // The publishing process exposes data/actions only. The workspace bundles the
 // original templates, styles and interactions without standalone HTML routes.
 export async function registerOperations(app: FastifyInstance, options: { demo?: boolean } = {}): Promise<void> {
@@ -21,7 +35,12 @@ export async function registerOperations(app: FastifyInstance, options: { demo?:
   }
   const configured = process.env.MAITIAN_OPERATIONS_CONFIG || process.env.MAITIAN_CONFIG;
   const configPath = options.demo ? path.join(REPO_ROOT, "demo/config.json") : path.resolve(REPO_ROOT, configured || "config.json");
-  const status = { available: false, demo: Boolean(options.demo), message: prepareError };
+  const status: OperationsStatus = {
+    available: false,
+    demo: Boolean(options.demo),
+    code: prepareError ? "demo_prepare_failed" : "not_configured",
+    message: prepareError,
+  };
   let worker: ChildProcess | undefined;
   let upstream = "";
   app.get("/api/operations/status", async () => status);
@@ -45,7 +64,7 @@ export async function registerOperations(app: FastifyInstance, options: { demo?:
         });
         const timer = setTimeout(() => { worker?.kill(); reject(new Error("运营数据服务启动超时")); }, 10_000);
         worker.once("error", (error) => { clearTimeout(timer); reject(error); });
-        worker.once("exit", () => { clearTimeout(timer); status.available = false; status.message = "运营数据服务已停止"; reject(new Error(status.message)); });
+        worker.once("exit", () => { clearTimeout(timer); status.available = false; status.code = "stopped"; status.message = "运营数据服务已停止"; reject(new Error(status.message)); });
         worker.on("message", (value: unknown) => {
           if (value && typeof value === "object" && "port" in value && typeof value.port === "number") { clearTimeout(timer); resolve(value.port); }
         });
@@ -53,14 +72,29 @@ export async function registerOperations(app: FastifyInstance, options: { demo?:
       });
       upstream = `http://127.0.0.1:${port}`;
       status.available = true;
-    } catch { status.message = "无法启动运营数据服务，请检查发布配置。"; }
-  } else if (!status.message) status.message = "尚未连接发布配置。开发演示可使用 pnpm dev。";
+      status.code = "ready";
+      status.message = "";
+    } catch {
+      status.code = "worker_failed";
+      status.message = "无法启动运营数据服务，请检查发布配置。";
+    }
+  } else if (!status.message) {
+    status.code = options.demo ? "demo_prepare_failed" : "not_configured";
+    status.message = options.demo
+      ? "运营演示数据尚未准备好，请重启服务重试。"
+      : "尚未连接发布配置。请先运行 node src/init.mjs 生成 config.json（发布运营使用独立的 data/hub.db）；开发演示可使用 pnpm dev。";
+  }
 
   app.route({ method: ["GET", "POST"], url: "/api/operations/*", handler: async (request, reply) => {
     const name = (request.params as { "*": string })["*"];
     const target = ENDPOINTS.get(name);
     if (!target) return reply.code(404).send({ message: "接口不存在" });
-    if (!status.available) return reply.code(503).send({ message: status.message });
+    if (!status.available)
+      return reply.code(503).send({
+        code: status.code,
+        demo: status.demo,
+        message: status.message,
+      });
     const headers: Record<string, string> = { host: request.headers.host ?? "localhost" };
     for (const key of ["cookie", "origin", "sec-fetch-site", "x-forwarded-proto", "cf-visitor", "cf-access-jwt-assertion"]) {
       const value = request.headers[key]; if (typeof value === "string") headers[key] = value;

@@ -42,3 +42,28 @@ it("preserves original authentication, write origins and widget URLs through the
   expect((await call("account-traffic", { ...unsupported, headers })).statusCode).toBe(400);
   for (const url of ["/legacy/", "/legacy/p", "/api/operations/p", "/api/operations/board"]) expect((await app.inject(url)).statusCode).toBe(404);
 }, 20_000);
+
+it("reports a structured not-configured status instead of a bare 503", async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "maitian-operations-missing-"));
+  process.env.MAITIAN_OPERATIONS_CONFIG = path.join(dir, "missing.json");
+  app = Fastify({ logger: false });
+  await registerOperations(app);
+  const status = (
+    await app.inject({ url: "/api/operations/status" })
+  ).json();
+  expect(status).toMatchObject({
+    available: false,
+    demo: false,
+    code: "not_configured",
+  });
+  expect(status.message).toContain("node src/init.mjs");
+  const overview = await app.inject({
+    url: "/api/operations/overview",
+    headers: { host: "localhost:5173" },
+  });
+  expect(overview.statusCode).toBe(503);
+  expect(overview.json()).toMatchObject({
+    code: "not_configured",
+    demo: false,
+  });
+});

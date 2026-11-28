@@ -116,8 +116,14 @@
 .app-operations .main { height: 100dvh; }
 .app-operations .content { display: flex; flex: 1; min-height: 0; padding: 0; max-width: none; }
 .operations-frame { display: block; width: 100%; flex: 1; min-height: 0; border: 0; background: var(--bg); }
-.operations-connect { width: min(600px, 100%); margin: 24px auto; padding: 0 20px; }
-.operations-loading { padding: 24px; color: var(--t2); }
+.operations-connect { width: min(600px, 100%); margin: 24px auto; padding: 0 20px; align-self: flex-start; }
+.operations-unavailable { width: min(720px, 100%); margin-top: 32px; }
+.operations-unavailable p { margin: 0 0 10px; color: var(--t2); font-size: 13px; line-height: 1.8; }
+.operations-steps { margin: 10px 0 14px; padding-left: 20px; color: var(--t2); font-size: 12.5px; line-height: 1.9; }
+.operations-steps code, .operations-hint code { padding: 1px 5px; border-radius: 4px; background: var(--bg); font-size: 11.5px; }
+.operations-hint { color: var(--t3) !important; font-size: 11.5px !important; }
+.operations-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.operations-loading { padding: 24px; color: var(--t2); align-self: flex-start; }
 
 .topbar {
   position: sticky;
