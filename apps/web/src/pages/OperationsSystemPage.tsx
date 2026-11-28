@@ -359,6 +359,28 @@ export function OperationsSystemPage() {
     }
   };
 
+  const runSiteTest = async () => {
+    setError("");
+    setNotice("正在测试站点连接…");
+    try {
+      const result = await api.publishTestSite({
+        base: siteFields.base,
+        adminPath: siteFields.adminPath,
+        dashboardApi: siteFields.dashboardApi,
+      });
+      await load();
+      setNotice(
+        result.ok
+          ? result.summary
+            ? `站点连接成功：近 7 天注册 ${result.summary.reg}，收入 ¥${result.summary.revenue}。`
+            : "站点连接成功。"
+          : `站点连接失败：${result.error || "未知错误"}`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const runSalesSync = async () => {
     setError("");
     setNotice("正在同步小鹅通销售数据…");
@@ -725,7 +747,7 @@ export function OperationsSystemPage() {
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => alertAction("测试连接：执行器迁移中。")}
+                      onClick={() => void runSiteTest()}
                     >
                       测试连接
                     </button>
@@ -847,7 +869,7 @@ export function OperationsSystemPage() {
                     <button
                       type="button"
                       className="btn pri"
-                      onClick={() => alertAction("测试连接：执行器迁移中。")}
+                      onClick={() => void runSiteTest()}
                     >
                       测试连接
                     </button>

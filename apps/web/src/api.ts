@@ -908,6 +908,47 @@ export const api = {
       `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
       { method: "POST" },
     ),
+  publishTestSite: (fields: {
+    base?: string;
+    adminPath?: string;
+    dashboardApi?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      error?: string;
+      summary?: { reg: number; revenue: number };
+    }>("/api/publish/site/test",
+      { method: "POST", body: JSON.stringify(fields) },
+    ),
+  publishSubmit: (id: string, platform: string) =>
+    request<{ state: string; detail: string; url: string | null }>(
+      "/api/publish/submit",
+      {
+        method: "POST",
+        body: JSON.stringify({ id, platform }),
+      },
+    ),
+  publishPlan: (dir?: string) =>
+    request<{ planned: string[]; name?: string | null }>(
+      "/api/publish/plan",
+      { method: "POST", body: JSON.stringify({ dir }) },
+    ),
+  publishAdopt: (dir: string) =>
+    request<{ id: string; table: string }>(
+      "/api/publish/adopt",
+      { method: "POST", body: JSON.stringify({ dir }) },
+    ),
+  publishRun: (
+    dir: string,
+    options: { only?: string[] | null; force?: boolean; now?: boolean } = {},
+  ) =>
+    request<{ started: string[]; table: string }>(
+      "/api/publish/run",
+      {
+        method: "POST",
+        body: JSON.stringify({ dir, ...options }),
+      },
+    ),
   publishSyncSales: () =>
     request<{
       days: number;
@@ -953,6 +994,11 @@ export const api = {
     request<{ ok: boolean }>("/api/publish/login", {
       method: "POST",
       body: JSON.stringify({ platforms }),
+    }),
+  publishAccountLogin: (id: string) =>
+    request<{ name: string }>("/api/publish/account-login", {
+      method: "POST",
+      body: JSON.stringify({ id }),
     }),
   publishLegacyWidget: (base: string) =>
     request<LegacyPublishWidgetGuide>(

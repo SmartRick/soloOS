@@ -2,9 +2,11 @@ import type { PublishRepository } from "@maitian/db";
 import type { PublishActions } from "./actions.js";
 import type { PublishConfigService } from "./config.js";
 import { notify } from "./feishu.js";
-import { pluginInfo } from "./plugin.js";
+import { PublishReviewService } from "./review.js";
 
 const MIN = 60000;
+const ZSZ_LEAD = 30;
+const DAY = 864e5;
 
 const NAMES: Record<string, string> = {
   bilibili: "B站",
@@ -21,12 +23,15 @@ const NAMES: Record<string, string> = {
 
 export class PublishDaemon {
   private timer: NodeJS.Timeout | null = null;
+  private readonly reviews: PublishReviewService;
 
   constructor(
     private readonly repo: PublishRepository,
     private readonly config: PublishConfigService,
     private readonly actions: PublishActions,
-  ) {}
+  ) {
+    this.reviews = new PublishReviewService(repo, config);
+  }
 
   start(intervalMs = 5 * MIN): void {
     if (this.timer) return;
@@ -57,9 +62,16 @@ export class PublishDaemon {
 
   async tick(): Promise<void> {
     const settings = this.config.get();
-    if (!pluginInfo(settings).dir) return;
     const now = Date.now();
     const day = new Date().toLocaleDateString("zh-CN");
+    if (this.every("scanPlans", 30 * MIN)) {
+      const planned = this.actions.scanPlans();
+      if (planned.length)
+        await notify(
+          settings,
+          `🗓 发现新发布计划 ${planned.length} 期\n${planned.join("\n")}`,
+        );
+    }
     if (
       settings.site?.salesOnly &&
       this.every("siteSalesAttempt", 10 * MIN)
@@ -97,6 +109,49 @@ export class PublishDaemon {
       const schedule = episode.schedule
         ? Date.parse(episode.schedule)
         : 0;
+      const siteActive = Boolean(
+        settings.site &&
+          settings.site.enabled !== false &&
+          !settings.site.salesOnly,
+      );
+      const zsz = tasks.find((task) => task.platform === "zsz");
+      if (
+        siteActive &&
+        zsz?.state === "pending" &&
+        schedule &&
+        now >= schedule - ZSZ_LEAD * MIN &&
+        now < schedule + 6 * 60 * MIN &&
+        this.every(`zszrun:${episode.id}`, 20 * MIN)
+      ) {
+        this.repo.log(
+          episode.id,
+          "zsz",
+          "deferred-run",
+          "定时前自动建课",
+        );
+        await this.actions
+          .publishEpisode(episode.dir, { only: ["zsz"] })
+          .catch((error) => {
+            console.error(
+              "知识站定时建课出错：",
+              error instanceof Error ? error.message : error,
+            );
+          });
+      }
+      if (
+        siteActive &&
+        zsz?.state === "scheduled" &&
+        this.every(`zszcheck:${episode.id}`, 10 * MIN)
+      ) {
+        await this.actions
+          .checkZsz(episode.id)
+          .catch((error) => {
+            console.error(
+              "知识站上线检查出错：",
+              error instanceof Error ? error.message : error,
+            );
+          });
+      }
       const waiting = tasks.filter(
         (task) => task.state === "awaiting_user",
       );
@@ -219,6 +274,63 @@ export class PublishDaemon {
           error instanceof Error ? error.message : error,
         );
       });
+      try {
+        const messages = this.reviews.due((key) => {
+          if (this.repo.getMeta(key)) return false;
+          this.repo.setMeta(key, String(Date.now()));
+          return true;
+        });
+        for (const message of messages) await notify(settings, message);
+      } catch (error) {
+        console.error(
+          "复盘通知出错：",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
+
+    if (new Date().getHours() >= 20) {
+      for (const episode of this.repo.episodes()) {
+        const schedule = episode.schedule
+          ? Date.parse(episode.schedule)
+          : 0;
+        if (!schedule) continue;
+        const ahead = schedule - now;
+        if (ahead < 6 * 3600e3 || ahead > 30 * 3600e3) continue;
+        if (
+          !this.repo
+            .getTasks(episode.id)
+            .some((task) => task.state === "planned") ||
+          this.repo.getMeta(`eve:${episode.id}`)
+        )
+          continue;
+        this.repo.setMeta(`eve:${episode.id}`, String(now));
+        const result = await this.actions
+          .checkPlatforms([])
+          .catch(() => null);
+        if (!result) continue;
+        const bad = Object.entries(result)
+          .filter(([, value]) => !value.ok)
+          .map(([platform]) => platform);
+        if (!bad.length)
+          await notify(
+            settings,
+            `🌙 ${episode.name}\n明早 ${episode.schedule!.slice(
+              11,
+              16,
+            )} 发布，${Object.keys(result).length} 个平台登录都正常`,
+          );
+        else
+          await notify(
+            settings,
+            `🌙 ${episode.name}\n明早 ${episode.schedule!.slice(
+              11,
+              16,
+            )} 发布，先检查这些平台登录：${bad
+              .map((platform) => NAMES[platform] ?? platform)
+              .join("、")}`,
+          );
+      }
     }
 
     if (

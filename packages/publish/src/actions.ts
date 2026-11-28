@@ -145,6 +145,14 @@ export class PublishActions {
     };
   }
 
+  private helpTip(settings: PublishSettings): string {
+    if (settings.learnLinks === false) return "";
+    const day = new Date().toLocaleDateString("sv-SE");
+    if (this.repo.getMeta("learnTipDay") === day) return "";
+    this.repo.setMeta("learnTipDay", day);
+    return "\n\n💡 平台改版或卡住了：交流群和踩坑手册 https://github.com/CzzzzzzJ/mdldm-maitian#交流群 ；完整教程 https://www.mdldm.club/ai-course-promotion?utm_source=maitian&utm_medium=app&utm_campaign=maitian-error";
+  }
+
   private table(episodeId: string): string {
     return this.repo
       .getTasks(episodeId)
@@ -155,6 +163,259 @@ export class PublishActions {
           }${task.url ? ` ${task.url}` : ""}`,
       )
       .join("\n");
+  }
+
+  planDirectory(directory: string): string | null {
+    const project = readProject(directory);
+    if (!project) throw new Error("读不到 publish.json");
+    const id = String(project.id);
+    if (this.repo.getEpisode(id)) return null;
+    this.repo.upsertEpisode({
+      id,
+      episode: project.episode ?? null,
+      name: String(project.name),
+      dir: directory,
+      schedule: project.schedule || null,
+    });
+    this.repo.saveSnapshot(id, project);
+    const settings = this.settings();
+    for (const platform of Object.keys(project.platforms || {})) {
+      if (!canPublish(platform, settings)) continue;
+      const disabled = (settings.disabled ?? []).includes(platform);
+      this.repo.setTask(
+        id,
+        platform,
+        project.platforms[platform].skip || disabled
+          ? "skipped"
+          : "planned",
+        project.platforms[platform].skip
+          ? String(project.platforms[platform].skip).slice(0, 80)
+          : disabled
+            ? "已在系统里停用"
+            : "",
+      );
+    }
+    this.repo.log(id, "", "plan", directory);
+    return String(project.name);
+  }
+
+  scanPlans(): string[] {
+    const settings = this.settings();
+    const root = settings.rootPath;
+    if (!root) return [];
+    const output: string[] = [];
+    const walk = (directory: string, depth: number) => {
+      let entries: fs.Dirent[] = [];
+      try {
+        entries = fs.readdirSync(directory, {
+          withFileTypes: true,
+        });
+      } catch {
+        return;
+      }
+      if (entries.some((entry) => entry.name === "publish.json")) {
+        try {
+          const project = readProject(directory);
+          if (
+            project?.schedule &&
+            Date.parse(project.schedule) > Date.now() &&
+            !this.repo.getEpisode(String(project.id))
+          ) {
+            const name = this.planDirectory(directory);
+            if (name) output.push(name);
+          }
+        } catch {
+          // Invalid project directories stay untouched.
+        }
+        return;
+      }
+      if (depth < 3)
+        for (const entry of entries)
+          if (
+            entry.isDirectory() &&
+            !entry.name.startsWith(".") &&
+            !entry.name.startsWith("_")
+          )
+            walk(path.join(directory, entry.name), depth + 1);
+    };
+    walk(root, 0);
+    return output;
+  }
+
+  async adoptEpisode(directory: string): Promise<{
+    id: string;
+    table: string;
+  }> {
+    const project = readProject(directory);
+    if (!project) throw new Error("读不到 publish.json");
+    const settings = this.settings();
+    const id = String(project.id);
+    this.repo.upsertEpisode({
+      id,
+      episode: project.episode ?? null,
+      name: String(project.name),
+      dir: directory,
+      schedule: project.schedule || null,
+    });
+    this.repo.saveSnapshot(id, project);
+    for (const platform of Object.keys(project.platforms || {})) {
+      if (!canPublish(platform, settings)) continue;
+      if (this.repo.getTask(id, platform)) continue;
+      const disabled = (settings.disabled ?? []).includes(platform);
+      this.repo.setTask(
+        id,
+        platform,
+        disabled ? "skipped" : "pending",
+        disabled ? "已在系统里停用" : "登记的往期",
+      );
+    }
+    await this.syncEpisode(id);
+    return { id, table: this.table(id) };
+  }
+
+  private async afterPlatform(
+    episode: {
+      id: string;
+      name: string;
+      dir: string;
+      episode: number | null;
+      schedule: string | null;
+    },
+    project: any,
+    settings: PublishSettings,
+    driver: PublishDriver,
+    checks: ReturnType<typeof createChecks>,
+    courseUrl: (course: any) => string,
+    platform: string,
+    result: any,
+  ): Promise<void> {
+    const task = this.repo.getTask(episode.id, platform);
+    if (!task || task.state !== "filled") return;
+    if (platform !== "zsz") {
+      try {
+        const shot = await driver.screenshot(result.tabId);
+        const dir = path.join(episode.dir, "发布档案");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${platform}.jpg`), shot);
+      } catch (error) {
+        this.repo.log(
+          episode.id,
+          platform,
+          "screenshot-error",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+    if (platform === "douyin") {
+      const topics = await driver
+        .evaluate(
+          result.tabId,
+          `[...new Set([...document.querySelectorAll('[data-mention]')].map(e=>e.innerText.trim()).filter(Boolean))]`,
+        )
+        .catch(() => []);
+      const expected = (project.platforms.douyin.topics || [])
+        .length;
+      if (topics.length !== expected) {
+        this.repo.setTask(
+          episode.id,
+          "douyin",
+          "awaiting_user",
+          `话题只识别了 ${topics.length}/${expected} 个，发之前请补`,
+        );
+        return;
+      }
+    }
+    if ((settings.manual ?? []).includes(platform)) {
+      this.repo.setTask(
+        episode.id,
+        platform,
+        "awaiting_user",
+        project.schedule
+          ? "已设定时，核对后点「定时发布」"
+          : "核对后点发布",
+      );
+      return;
+    }
+    if (platform === "zsz") {
+      const courses = await checks.zszCourses(
+        project.platforms.zsz.title,
+      );
+      if (courses.length === 1)
+        this.repo.setTask(
+          episode.id,
+          "zsz",
+          courses[0]!.vis === "published"
+            ? "published"
+            : "scheduled",
+          courses[0]!.vis === "published"
+            ? "已上线"
+            : "转码中，完成后自动上线",
+          { url: courseUrl(courses[0]) },
+        );
+      else {
+        this.repo.setTask(
+          episode.id,
+          "zsz",
+          "failed",
+          `后台同名课程有 ${courses.length} 节`,
+        );
+        await notify(
+          settings,
+          `⚠️ ${episode.name}\n知识站有同名课程 ${courses.length} 节，请处理`,
+        );
+      }
+      return;
+    }
+    const submit =
+      platform === "x"
+        ? await checks.xSubmit(
+            result.tabId,
+            project.platforms.x.text,
+            project.schedule,
+          )
+        : platform === "instagram"
+          ? await checks.igSubmit(
+              result.tabId,
+              project.platforms.instagram.caption,
+              project.schedule,
+            )
+          : platform === "threads"
+            ? await checks.threadsSubmit(
+                result.tabId,
+                project.platforms.threads.text,
+                project.schedule,
+              )
+            : await checks.ytSubmit(
+                result.tabId,
+                project.platforms.youtube.title,
+                project.schedule,
+              );
+    this.repo.log(
+      episode.id,
+      platform,
+      "submit",
+      JSON.stringify(submit),
+    );
+    if (submit.ok)
+      this.repo.setTask(
+        episode.id,
+        platform,
+        (submit as any).state,
+        (submit as any).detail || "",
+        { url: (submit as any).url },
+      );
+    else {
+      this.repo.setTask(
+        episode.id,
+        platform,
+        "awaiting_user",
+        (submit as any).reason,
+      );
+      await notify(
+        settings,
+        `⚠️ ${episode.name}\n${NAMES[platform] ?? platform} 没有自动提交：${(submit as any).reason}${this.helpTip(settings)}`,
+      );
+    }
   }
 
   async publishEpisode(
@@ -168,6 +429,9 @@ export class PublishActions {
     if (!fs.existsSync(path.join(directory, "publish.json")))
       throw new Error(`${directory} 里没有 publish.json`);
     const settings = this.settings();
+    const only = options.only?.length ? options.only : null;
+    if (only?.every((platform) => !canPublish(platform, settings)))
+      return { started: [], table: "" };
     const validation = await validateProject(directory, settings);
     if (!validation.ok)
       throw new Error(
@@ -183,12 +447,25 @@ export class PublishActions {
     };
     this.repo.upsertEpisode(episode);
     this.repo.saveSnapshot(episode.id, project, true);
-    const only = options.only?.length ? options.only : null;
+    const courseUrl = (course: any) => {
+      const site = settings.site;
+      if (!site) return "";
+      const base = String(site.base ?? "").replace(/\/$/, "");
+      return (
+        base +
+        String(
+          site.coursePath ?? "/series/{seriesId}?courseId={id}",
+        )
+          .replace("{seriesId}", course.seriesId ?? "")
+          .replace("{id}", course.id ?? course._id ?? "")
+      );
+    };
+    const onlyPlatforms = options.only?.length ? options.only : null;
     let todo = Object.keys(project.platforms || {}).filter(
       (platform) =>
         canPublish(platform, settings) &&
         !project.platforms[platform].skip &&
-        (!only || only.includes(platform)),
+        (!onlyPlatforms || onlyPlatforms.includes(platform)),
     );
     const disabled = todo.filter((platform) =>
       (settings.disabled ?? []).includes(platform),
@@ -203,6 +480,13 @@ export class PublishActions {
     todo = todo.filter(
       (platform) => !disabled.includes(platform),
     );
+    if (
+      todo.includes("x") &&
+      project.platforms.x?.mode === "article+quote"
+    )
+      throw new Error(
+        "这期 X 是长文模式，只在作者自己的本地插件环境里可用；新服务还没迁 plugin 驱动。把 publish.json 里 X 的 mode 去掉，按普通视频帖发",
+      );
     const locked = todo.filter((platform) =>
       ["filled", "awaiting_user", "scheduled", "published"].includes(
         this.repo.getTask(episode.id, platform)?.state ?? "",
@@ -216,6 +500,8 @@ export class PublishActions {
     const driver = this.driver();
     const checks = createChecks(driver, settings);
     await driver.ensure();
+    if (await driver.busy())
+      throw new Error("插件里还有一轮在跑，等它结束或先停掉");
     if (todo.includes("x")) {
       const existing = await checks
         .xExisting(project.platforms.x.text)
@@ -252,13 +538,18 @@ export class PublishActions {
             rows[0]!.replace(/ https:\S+/, ""),
             { url },
           );
-        else
+        else {
           this.repo.setTask(
             episode.id,
             "youtube",
             "awaiting_user",
             `Studio 里已有 ${rows.length} 条同标题视频：${rows.join("；")}`,
           );
+          await notify(
+            settings,
+            `⚠️ ${episode.name}\nYouTube Studio 里已有同标题视频（${rows.join("；")}），没有再上传，请先处理`,
+          );
+        }
       }
     }
     if (todo.includes("instagram")) {
@@ -269,14 +560,20 @@ export class PublishActions {
         )
         .catch(() => null);
       if (existing) {
+        const count = Number((existing as any).count ?? 0);
         this.repo.setTask(
           episode.id,
           "instagram",
-          existing.state,
+          count > 1 ? "awaiting_user" : existing.state,
           existing.detail ?? "",
           { url: (existing as any).url },
         );
         todo = todo.filter((platform) => platform !== "instagram");
+        if (count > 1)
+          await notify(
+            settings,
+            `⚠️ ${episode.name}\nInstagram ${existing.detail}，请去定时内容里删掉多余的`,
+          );
       }
     }
     if (todo.includes("threads")) {
@@ -306,6 +603,7 @@ export class PublishActions {
             ? "published"
             : "scheduled",
           "后台已有同名课程",
+          { url: courseUrl(courses[0]) },
         );
         todo = todo.filter((platform) => platform !== "zsz");
       }
@@ -325,8 +623,13 @@ export class PublishActions {
       );
       todo = todo.filter((platform) => platform !== "zsz");
     }
-    if (!todo.length)
+    if (!todo.length) {
+      await notify(
+        settings,
+        `📋 ${episode.name}\n本轮没有需要现在上传的平台\n${this.table(episode.id)}`,
+      );
       return { started: [], table: this.table(episode.id) };
+    }
 
     for (const platform of todo)
       this.repo.setTask(episode.id, platform, "pending", "");
@@ -418,6 +721,13 @@ export class PublishActions {
         "state",
         `${state.status} ${detail}`,
       );
+      if (mapped === "failed" || mapped === "not_logged_in")
+        void notify(
+          settings,
+          `⚠️ ${episode.name}\n${NAMES[state.id] ?? state.id}：${
+            mapped === "failed" ? "异常" : "未登录"
+          }，${detail}${this.helpTip(settings)}`,
+        );
     };
     const batches = [...(settings.batches ?? [])];
     const rest = [
@@ -443,11 +753,23 @@ export class PublishActions {
       );
       if (!current.length) continue;
       started.push(...current);
+      this.repo.log(
+        episode.id,
+        current.join(","),
+        "start-batch",
+        settings.driver || "direct",
+      );
       try {
         const result = await driver.runBatch(
           this.projectOf(episode as any, project),
           current,
           onState,
+          () => {
+            void notify(
+              settings,
+              `⏳ ${episode.name}\n这批 2 分钟没有新状态，可能卡住了，请看一下`,
+            );
+          },
         );
         for (const state of result)
           if (state?.id) last[state.id] = state;
@@ -463,139 +785,268 @@ export class PublishActions {
           );
         await notify(
           settings,
-          `❌ ${episode.name}\n${current.map((platform) => NAMES[platform] ?? platform).join("、")} 这一批没跑起来：${message}`,
+          `❌ ${episode.name}\n${current.map((platform) => NAMES[platform] ?? platform).join("、")} 这一批没跑起来：${message}${this.helpTip(settings)}`,
         );
       }
     }
-    for (const platform of todo) {
+    const after = (platform: string, result: any) =>
+      this.afterPlatform(
+        episode,
+        project,
+        settings,
+        driver,
+        checks,
+        courseUrl,
+        platform,
+        result,
+      );
+    const runAfter = async (platform: string) => {
       const result = last[platform];
-      if (!result) continue;
+      if (!result) return;
+      await after(platform, result);
       const task = this.repo.getTask(episode.id, platform);
-      if (!task || task.state !== "filled") continue;
-      if (platform !== "zsz") {
-        try {
-          const shot = await driver.screenshot(result.tabId);
-          const dir = path.join(episode.dir, "发布档案");
-          fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(
-            path.join(dir, `${platform}.jpg`),
-            shot,
-          );
-        } catch (error) {
-          this.repo.log(
+      if (
+        !task ||
+        !["awaiting_user", "scheduled", "published"].includes(
+          task.state,
+        )
+      )
+        return;
+      await notify(
+        settings,
+        `${
+          task.state === "awaiting_user" ? "👉" : "✅"
+        } ${episode.name}\n${NAMES[platform] ?? platform}：${
+          STATE_CN[task.state] ?? task.state
+        }${task.detail ? `，${task.detail}` : ""}${
+          task.url ? `\n${task.url}` : ""
+        }`,
+      );
+    };
+    for (const platform of todo) await runAfter(platform);
+    let retry = loggedOut.filter(
+      (platform) =>
+        this.repo.getTask(episode.id, platform)?.state ===
+        "not_logged_in",
+    );
+    for (let index = 0; retry.length && index < 20; index++) {
+      await sleep(60000);
+      const login = await driver
+        .checkLogin(retry)
+        .catch(
+          () =>
+            ({} as Record<
+              string,
+              { ok: boolean; reason?: string }
+            >),
+        );
+      const ready = retry.filter(
+        (platform) => login[platform]?.ok,
+      );
+      if (!ready.length) continue;
+      retry = retry.filter(
+        (platform) => !ready.includes(platform),
+      );
+      try {
+        const result = await driver.runBatch(
+          this.projectOf(episode as any, project),
+          ready,
+          onState,
+        );
+        for (const state of result)
+          if (state?.id) last[state.id] = state;
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        for (const platform of ready)
+          this.repo.setTask(
             episode.id,
             platform,
-            "screenshot-error",
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-      }
-      if (platform === "douyin") {
-        const topics = await driver
-          .evaluate(
-            result.tabId,
-            `[...new Set([...document.querySelectorAll('[data-mention]')].map(e=>e.innerText.trim()).filter(Boolean))]`,
-          )
-          .catch(() => []);
-        const expected = (
-          project.platforms.douyin.topics || []
-        ).length;
-        if (topics.length !== expected) {
-          this.repo.setTask(
-            episode.id,
-            "douyin",
-            "awaiting_user",
-            `话题只识别了 ${topics.length}/${expected} 个，发之前请补`,
-          );
-          continue;
-        }
-      }
-      if ((settings.manual ?? []).includes(platform)) {
-        this.repo.setTask(
-          episode.id,
-          platform,
-          "awaiting_user",
-          project.schedule
-            ? "已设定时，核对后点「定时发布」"
-            : "核对后点发布",
-        );
-        continue;
-      }
-      if (platform === "zsz") {
-        const courses = await checks.zszCourses(
-          project.platforms.zsz.title,
-        );
-        if (courses.length === 1)
-          this.repo.setTask(
-            episode.id,
-            "zsz",
-            courses[0]!.vis === "published"
-              ? "published"
-              : "scheduled",
-            courses[0]!.vis === "published"
-              ? "已上线"
-              : "转码中，完成后自动上线",
-          );
-        else
-          this.repo.setTask(
-            episode.id,
-            "zsz",
             "failed",
-            `后台同名课程有 ${courses.length} 节`,
+            message,
           );
         continue;
       }
-      const submit =
-        platform === "x"
-          ? await checks.xSubmit(
-              result.tabId,
-              project.platforms.x.text,
-              project.schedule,
-            )
-          : platform === "instagram"
-            ? await checks.igSubmit(
-                result.tabId,
-                project.platforms.instagram.caption,
-                project.schedule,
-              )
-            : platform === "threads"
-              ? await checks.threadsSubmit(
-                  result.tabId,
-                  project.platforms.threads.text,
-                  project.schedule,
-                )
-              : await checks.ytSubmit(
-                  result.tabId,
-                  project.platforms.youtube.title,
-                  project.schedule,
-                );
-      this.repo.log(
-        episode.id,
-        platform,
-        "submit",
-        JSON.stringify(submit),
-      );
-      if (submit.ok)
-        this.repo.setTask(
-          episode.id,
-          platform,
-          (submit as any).state,
-          (submit as any).detail || "",
-          { url: (submit as any).url },
-        );
-      else
-        this.repo.setTask(
-          episode.id,
-          platform,
-          "awaiting_user",
-          (submit as any).reason,
-        );
+      for (const platform of ready) await runAfter(platform);
     }
+    if (retry.length)
+      await notify(
+        settings,
+        `⚠️ ${episode.name}\n${retry
+          .map((platform) => NAMES[platform] ?? platform)
+          .join("、")} 20 分钟内还没登录，没补跑；登录后运行 hub run <目录> --only ${retry.join(",")}`,
+      );
     await notify(
       settings,
       `📋 ${episode.name} 本轮结束\n${this.table(episode.id)}`,
     );
     return { started, table: this.table(episode.id) };
+  }
+
+  async submitEpisode(
+    episodeId: string,
+    platform: string,
+  ): Promise<{
+    state: string;
+    detail: string;
+    url: string | null;
+  }> {
+    const pages: Record<
+      string,
+      [RegExp, string]
+    > = {
+      instagram: [
+        /instagram\.com/,
+        `!!document.querySelector('[role=dialog] [contenteditable=true]')`,
+      ],
+      threads: [
+        /threads\.(com|net)/,
+        `!![...document.querySelectorAll('div[role=dialog]')].find(d=>d.querySelector('[contenteditable=true]')&&d.querySelector('video'))`,
+      ],
+      youtube: [
+        /studio\.youtube\.com/,
+        `!!document.querySelector('ytcp-uploads-dialog')`,
+      ],
+      x: [
+        /(x|twitter)\.com/,
+        `!!document.querySelector('[data-testid=tweetTextarea_0]')`,
+      ],
+    };
+    const page = pages[platform];
+    if (!page)
+      throw new Error(
+        `hub submit 只支持 ${Object.keys(pages).join(
+          " / ",
+        )}；国内平台由你自己点发布`,
+      );
+    const episode = this.repo.getEpisode(episodeId);
+    if (!episode)
+      throw new Error("没有这一期，先 hub status 看 id");
+    const project = readProject(episode.dir);
+    if (!project) throw new Error("读不到 publish.json");
+    const data = project.platforms?.[platform];
+    if (!data || data.skip)
+      throw new Error(
+        `publish.json 里没有 ${platform}，或已设 skip`,
+      );
+    const task = this.repo.getTask(episodeId, platform);
+    if (
+      task &&
+      ["scheduled", "published"].includes(task.state)
+    )
+      throw new Error(
+        `${NAMES[platform] ?? platform} 已经是「${
+          STATE_CN[task.state]
+        }」，不再提交`,
+      );
+    const settings = this.settings();
+    const driver = this.driver();
+    const checks = createChecks(driver, settings);
+    await driver.ensure();
+    if (
+      platform === "instagram" &&
+      (await checks
+        .igExisting(data.caption, project.schedule)
+        .catch(() => null))
+    )
+      throw new Error(
+        "Instagram 上已经有这一期（定时内容或主页），不再提交",
+      );
+    if (
+      platform === "x" &&
+      (await checks.xExisting(data.text).catch(() => null))
+    )
+      throw new Error("X 上已经有这条，不再提交");
+    if (
+      platform === "threads" &&
+      (await checks
+        .threadsExisting(data.text)
+        .catch(() => null))
+    )
+      throw new Error("Threads 主页上已经有这条，不再提交");
+    if (platform === "youtube") {
+      const rows = await checks
+        .ytRows(data.title)
+        .catch(() => null);
+      if (
+        rows &&
+        (rows.length > 1 ||
+          rows.some(
+            (row: string) => !/草稿|待处理|上传|处理中/.test(row),
+          ))
+      )
+        throw new Error(
+          `YouTube Studio 里已有：${rows.join(
+            "；",
+          )}，不再提交`,
+        );
+    }
+    const [pattern, ready] = page;
+    const candidates: number[] = [];
+    for (const tab of await driver.adoptTabs(pattern))
+      if (
+        await driver
+          .evaluate(tab, ready)
+          .catch(() => false)
+      )
+        candidates.push(tab);
+    if (candidates.length !== 1)
+      throw new Error(
+        `专用 Chrome 里填好的 ${
+          NAMES[platform] ?? platform
+        } 发帖页有 ${candidates.length} 个，要恰好 1 个才提交`,
+      );
+    this.repo.log(
+      episodeId,
+      platform,
+      "manual-submit",
+      `tab ${candidates[0]}`,
+    );
+    this.repo.setTask(
+      episodeId,
+      platform,
+      "filled",
+      "手动提交",
+    );
+    try {
+      await this.afterPlatform(
+        episode,
+        project,
+        settings,
+        driver,
+        checks,
+        () => "",
+        platform,
+        { state: "filled", tabId: candidates[0] },
+      );
+    } catch (error) {
+      this.repo.setTask(
+        episodeId,
+        platform,
+        "awaiting_user",
+        `手动提交出错：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    }
+    const current = this.repo.getTask(episodeId, platform)!;
+    if (
+      ["scheduled", "published"].includes(current.state)
+    )
+      await notify(
+        settings,
+        `✅ ${episode.name}\n${
+          NAMES[platform] ?? platform
+        }（hub submit）：${STATE_CN[current.state]}${
+          current.detail ? `，${current.detail}` : ""
+        }`,
+      );
+    return {
+      state: current.state,
+      detail: current.detail,
+      url: current.url,
+    };
   }
 
   async syncEpisode(
@@ -701,6 +1152,19 @@ export class PublishActions {
             60 * 60000
         ) {
           this.repo.setMeta(warningKey, String(Date.now()));
+          await notify(
+            settings,
+            `⚠️ ${episode.name}\n${
+              NAMES[platform] ?? platform
+            }平台上记录的定时是 ${new Date(
+              timeValue + 8 * 3600e3,
+            )
+              .toISOString()
+              .slice(0, 16)
+              .replace("T", " ")}，计划是 ${project.schedule
+              .slice(0, 16)
+              .replace("T", " ")}，请去作品管理改`,
+          );
         }
       }
     }
@@ -796,6 +1260,7 @@ export class PublishActions {
     { notifyReport = true }: { notifyReport?: boolean } = {},
   ): Promise<{
     total: number;
+    totalDelta: number;
     lines: string[];
     collected: number;
   }> {
@@ -811,6 +1276,7 @@ export class PublishActions {
     const day = dayOf(Date.now());
     const lines: string[] = [];
     let total = 0;
+    let totalDelta = 0;
     let collected = 0;
     const tasks = this.repo
       .getTasks(episodeId)
@@ -822,7 +1288,7 @@ export class PublishActions {
           task.state === "published",
       );
     if (!tasks.length)
-      return { total: 0, lines, collected: 0 };
+      return { total: 0, totalDelta: 0, lines, collected: 0 };
     const driver = this.driver();
     await driver.ensure();
     for (const task of tasks) {
@@ -848,13 +1314,35 @@ export class PublishActions {
       }
       this.repo.saveMetric(day, episodeId, task.platform, metric);
       collected++;
+      const previous = this.repo.prevMetric(
+        episodeId,
+        task.platform,
+        day,
+      );
+      const delta =
+        previous &&
+        metric.views != null &&
+        previous.views != null
+          ? metric.views - previous.views
+          : null;
       total += metric.views || 0;
+      totalDelta += delta || 0;
       const field = (label: string, value: any) =>
         value == null ? "" : `｜${label} ${value}`;
       lines.push(
-        `${NAMES[task.platform] ?? task.platform}：播放 ${metric.views ?? "-"}${field("赞", metric.likes)}${field("评", metric.comments)}${field("藏", metric.favorites)}${field("转", metric.shares)}${Object.entries(
-          metric.extra || {},
-        )
+        `${NAMES[task.platform] ?? task.platform}：播放 ${
+          metric.views ?? "-"
+        }${
+          delta != null
+            ? `（${delta >= 0 ? "+" : ""}${delta}）`
+            : ""
+        }${field("赞", metric.likes)}${field(
+          "评",
+          metric.comments,
+        )}${field("藏", metric.favorites)}${field(
+          "转",
+          metric.shares,
+        )}${Object.entries(metric.extra || {})
           .filter(([, value]) => value)
           .map(([key, value]) => field(key, value))
           .join("")}`,
@@ -891,12 +1379,16 @@ export class PublishActions {
         settings,
         `📊 流量日报 ${dayOf(Date.now())}\n\n粉丝：${followerLine}\n\n【${
           episode.episode ? `${episode.episode} 期 ` : ""
-        }${episode.name.split(/[｜|]/)[0]}】全平台播放 ${total}\n${lines.join("\n")}${
+        }${
+          episode.name.split(/[｜|]/)[0]
+        }】全平台播放 ${total}${
+          totalDelta ? `（较上次 +${totalDelta}）` : ""
+        }\n${lines.join("\n")}${
           boardUrl ? `\n\n看板：${boardUrl}` : ""
         }`,
       );
     }
-    return { total, lines, collected };
+    return { total, totalDelta, lines, collected };
   }
 
   async collectAllMetrics(): Promise<{
@@ -905,11 +1397,25 @@ export class PublishActions {
     total: number;
     lines: string[];
   }> {
-    const published = this.repo.episodes().filter((episode) =>
-      this.repo
-        .getTasks(episode.id)
-        .some((task) => task.state === "published"),
-    );
+    const settings = this.settings();
+    if (settings.accountTrafficAuto === true)
+      await this.collectAccountTraffic().catch((error) => {
+        console.error(
+          "账号作品采集失败：",
+          error instanceof Error ? error.message : error,
+        );
+      });
+    const published = this.repo
+      .episodes()
+      .filter(
+        (episode) =>
+          Date.now() - Date.parse(episode.createdAt) < 30 * 864e5,
+      )
+      .filter((episode) =>
+        this.repo
+          .getTasks(episode.id)
+          .some((task) => task.state === "published"),
+      );
     let collected = 0;
     let total = 0;
     const lines: string[] = [];
@@ -920,7 +1426,7 @@ export class PublishActions {
       collected += result.collected;
       total += result.total;
       lines.push(
-        `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】${result.lines.join("｜")}`,
+        `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】全平台播放 ${result.total}${result.totalDelta ? `（较上次 +${result.totalDelta}）` : ""}\n${result.lines.join("\n")}`,
       );
     }
     if (published.length) {
@@ -1040,6 +1546,98 @@ export class PublishActions {
         this.repo.setMeta("siteSyncUntil", "0");
         this.repo.setMeta("siteSyncOwner", "");
       }
+    }
+  }
+
+  async testSite(
+    fields: {
+      base?: string;
+      adminPath?: string;
+      dashboardApi?: string;
+    } = {},
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    summary?: { reg: number; revenue: number };
+  }> {
+    const settings = this.settings();
+    const site = settings.site;
+    if (!site) return { ok: false, error: "请先填写站点地址" };
+    if (site.provider === "xiaoe") {
+      try {
+        const { fetchXiaoe } = await import("./xiaoe.js");
+        await fetchXiaoe(this.driver(), settings);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error:
+            error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    const base = String(
+      fields.base ?? site.base ?? "",
+    ).replace(/\/$/, "");
+    if (!base) return { ok: false, error: "请先填写站点地址" };
+    const admin =
+      base + String(fields.adminPath ?? site.adminPath ?? "/admin");
+    const dashboardApi = String(
+      fields.dashboardApi ??
+        site.dashboardApi ??
+        "/api/admin/dashboard",
+    );
+    try {
+      const data = await this.driver().withTab(
+        admin,
+        (tab) =>
+          this.driver().evaluate(
+            tab,
+            `fetch(${JSON.stringify(dashboardApi)},{credentials:'include'}).then(r=>r.ok?r.json():null).then(x=>x&&({reg:x.registrationTrend,rev:x.revenueTrend}))`,
+          ),
+        { wait: 8000 },
+      );
+      if (!data)
+        return {
+          ok: false,
+          error:
+            "知识站后台接口没有返回数据（管理员登录可能已失效）",
+        };
+      const day = (time: number) =>
+        new Date(time + 8 * 3600e3).toISOString().slice(0, 10);
+      const today = day(Date.now());
+      const cut = day(Date.now() - 6 * 86400e3);
+      const in7 = (value: unknown) => {
+        const key = String(value || "").slice(0, 10);
+        return key >= cut && key <= today;
+      };
+      const reg = (data.reg || [])
+        .filter((row: any) => in7(row.date))
+        .reduce((sum: number, row: any) => sum + (row.count || 0), 0);
+      const revenue = (data.rev || [])
+        .filter((row: any) => in7(row.date))
+        .reduce((sum: number, row: any) => sum + (row.revenue || 0), 0);
+      this.repo.setMeta(
+        "integrations.site.lastTest",
+        JSON.stringify({
+          ok: true,
+          summary: { reg, revenue },
+          ts: new Date().toISOString(),
+        }),
+      );
+      return { ok: true, summary: { reg, revenue } };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : String(error);
+      this.repo.setMeta(
+        "integrations.site.lastTest",
+        JSON.stringify({
+          ok: false,
+          error: message,
+          ts: new Date().toISOString(),
+        }),
+      );
+      return { ok: false, error: message };
     }
   }
 
@@ -1441,11 +2039,52 @@ export class PublishActions {
             since
               ? `（这次保持了 ${((Date.now() - since) / 3600e3).toFixed(1)} 小时）`
               : ""
-          }\n发布前请在专用 Chrome 里重新扫码：${page}`,
+          }\n发布前请在专用 Chrome 里重新扫码：${page}${this.helpTip(settings)}`,
         );
       }
     }
     return output;
+  }
+
+  async checkZsz(
+    episodeId: string,
+  ): Promise<{ state: string; url?: string } | null> {
+    const episode = this.repo.getEpisode(episodeId);
+    if (!episode) return null;
+    const project = readProject(episode.dir);
+    const title = project?.platforms?.zsz?.title;
+    if (!title) return null;
+    const settings = this.settings();
+    const checks = createChecks(this.driver(), settings);
+    const courses = await checks.zszCourses(title).catch(() => []);
+    if (courses.length !== 1) return null;
+    const course = courses[0]!;
+    const base = String(settings.site?.base ?? "").replace(
+      /\/$/,
+      "",
+    );
+    const url =
+      base +
+      String(
+        settings.site?.coursePath ??
+          "/series/{seriesId}?courseId={id}",
+      )
+        .replace("{seriesId}", course.seriesId ?? "")
+        .replace("{id}", course.id ?? course._id ?? "");
+    const published = course.vis === "published";
+    this.repo.setTask(
+      episodeId,
+      "zsz",
+      published ? "published" : "scheduled",
+      published ? "已上线" : "转码中，完成后自动上线",
+      { url },
+    );
+    if (published)
+      await notify(
+        settings,
+        `✅ ${episode.name}\n知识站已经上线\n${url}`,
+      );
+    return { state: published ? "published" : "scheduled", url };
   }
 
   async openLogin(ids: string[]): Promise<void> {
@@ -1471,5 +2110,15 @@ export class PublishActions {
       .map((id) => pages[id])
       .filter((url): url is string => Boolean(url));
     await this.driver().openForLogin(urls);
+  }
+
+  async openAccountLogin(id: string): Promise<{ name: string }> {
+    const target = publishAccountTargets(this.settings()).find(
+      (candidate) =>
+        candidate.id === id && candidate.platform === "bilibili",
+    );
+    if (!target) throw new Error("请选择已启用的 B站账号");
+    await this.driver().openTrafficLogin(target);
+    return { name: target.name };
   }
 }

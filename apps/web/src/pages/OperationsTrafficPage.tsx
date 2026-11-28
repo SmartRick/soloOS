@@ -86,6 +86,7 @@ function AccountTraffic({
   setPage,
   onFollowers,
   onAccountTraffic,
+  onLogin,
   busy,
 }: {
   data: LegacyPublishTraffic;
@@ -96,6 +97,7 @@ function AccountTraffic({
   setPage: (page: number) => void;
   onFollowers: () => void;
   onAccountTraffic: () => void;
+  onLogin: (id: string) => void;
   busy: boolean;
 }) {
   const traffic = data.accountTraffic;
@@ -202,11 +204,8 @@ function AccountTraffic({
                         <button
                           type="button"
                           className="btn"
-                          onClick={() =>
-                            window.alert(
-                              "登录执行器迁移中，当前只展示数据。",
-                            )
-                          }
+                          disabled={busy}
+                          onClick={() => onLogin(status.id)}
                         >
                           打开登录页
                         </button>
@@ -422,6 +421,19 @@ export function OperationsTrafficPage() {
     }
   };
 
+  const runAccountLogin = async (id: string) => {
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishAccountLogin(id);
+      setNotice(
+        `已在专用 Chrome 打开 ${result.name} 的登录页，扫码后回这里点「采集账号流量」。`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const runFollowers = async () => {
     setBusy(true);
     setError("");
@@ -558,6 +570,7 @@ export function OperationsTrafficPage() {
             setPage={setAccountPage}
             onFollowers={() => void runFollowers()}
             onAccountTraffic={() => void runAccountTraffic()}
+            onLogin={(id) => void runAccountLogin(id)}
             busy={busy}
           />
         </div>

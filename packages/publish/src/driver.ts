@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PublishSettings } from "./config.js";
 import * as shim from "./chrome-shim.js";
+import { PublishBridge } from "./bridge.js";
 import { pluginDir } from "./plugin.js";
 
 export const sleep = (ms: number) =>
@@ -16,9 +17,11 @@ interface LoadedPlugin {
 
 export class PublishDriver {
   private loaded: LoadedPlugin | null = null;
+  private readonly bridge: PublishBridge;
 
   constructor(private readonly settings: PublishSettings) {
     (globalThis as any).chrome = shim.chrome;
+    this.bridge = new PublishBridge(settings);
   }
 
   get mode(): string {
@@ -27,10 +30,6 @@ export class PublishDriver {
 
   private async load(): Promise<LoadedPlugin> {
     if (this.loaded) return this.loaded;
-    if (this.mode === "plugin")
-      throw new Error(
-        "plugin 驱动方式尚未迁移到新服务，请先把 config.driver 设为 direct",
-      );
     (globalThis as any).chrome = shim.chrome;
     const directory = pluginDir(this.settings);
     const pub = await import(
@@ -52,16 +51,28 @@ export class PublishDriver {
   }
 
   async ensure(): Promise<void> {
+    if (this.mode === "plugin") {
+      await this.bridge.ensureBridge();
+      return;
+    }
     await this.run(async () => {
       await this.load();
       await shim.launchChrome();
     });
   }
 
+  async busy(): Promise<boolean> {
+    if (this.mode !== "plugin") return false;
+    const job = await this.bridge.panel("job", [], 30000);
+    return Boolean(job && job.running);
+  }
+
   async evaluate(
     tabId: number,
     expression: string,
   ): Promise<any> {
+    if (this.mode === "plugin")
+      return this.bridge.evaluate(tabId, expression);
     return this.run(async () => {
       const loaded = await this.load();
       return loaded.cdp.evaluate(tabId, expression);
@@ -69,6 +80,8 @@ export class PublishDriver {
   }
 
   async click(tabId: number, expression: string): Promise<any> {
+    if (this.mode === "plugin")
+      return this.bridge.click(tabId, expression);
     return this.run(async () => {
       const loaded = await this.load();
       return loaded.cdp.click(tabId, expression);
@@ -80,6 +93,8 @@ export class PublishDriver {
     fn: (tabId: number) => Promise<T>,
     { wait = 8000 }: { wait?: number } = {},
   ): Promise<T> {
+    if (this.mode === "plugin")
+      return this.bridge.withTab(url, fn, { wait });
     return this.run(async () => {
       await this.load();
       const tab = await (globalThis as any).chrome.tabs.create({
@@ -103,6 +118,40 @@ export class PublishDriver {
     onState: (state: any) => void,
     onStall?: () => void,
   ): Promise<any[]> {
+    if (this.mode === "plugin") {
+      const started = await this.bridge.panel("startRaw", [
+        project,
+        batch,
+        this.settings.rootPath,
+      ]);
+      if (!started || !started.ok)
+        throw new Error(
+          `助手没能开始：${
+            started ? started.error : "没有响应"
+          }`,
+        );
+      for (let misses = 0, warned = false; ; ) {
+        await sleep(20000);
+        let job: any;
+        try {
+          job = await this.bridge.panel("job", [], 30000);
+          misses = 0;
+        } catch {
+          misses++;
+        }
+        if (misses >= 6 && !warned) {
+          warned = true;
+          onStall?.();
+        }
+        if (!job) continue;
+        const states = Array.isArray(job.states)
+          ? job.states
+          : Object.values(job.states || {});
+        for (const state of states as any[])
+          if (batch.includes(state.id)) onState(state);
+        if (!job.running) return states as any[];
+      }
+    }
     return this.run(async () => {
       const loaded = await this.load();
       const available = batch.filter(
@@ -134,6 +183,10 @@ export class PublishDriver {
   }
 
   async adoptTabs(re: RegExp): Promise<number[]> {
+    if (this.mode === "plugin")
+      throw new Error(
+        "插件方式不支持接管页面，请用专用 Chrome（driver: direct）",
+      );
     return this.run(async () => {
       await this.load();
       return shim.adoptTargets(re);
@@ -141,6 +194,8 @@ export class PublishDriver {
   }
 
   screenshot(tabId: number): Promise<Buffer> {
+    if (this.mode === "plugin")
+      return this.bridge.screenshot(tabId);
     return this.run(async () => {
       const loaded = await this.load();
       const result = await loaded.cdp.send(
@@ -156,6 +211,18 @@ export class PublishDriver {
     project: { dir: string; data: unknown },
     ids: string[],
   ): Promise<Record<string, any>> {
+    if (this.mode === "plugin") {
+      const result = await this.bridge.panel(
+        "links",
+        [project, ids],
+        600000,
+      );
+      if (!result || !result.ok)
+        throw new Error(
+          result ? result.error : "没有响应",
+        );
+      return result.result;
+    }
     return this.run(async () => {
       const loaded = await this.load();
       return loaded.pub.collectLinks(project, ids, {});
@@ -165,6 +232,14 @@ export class PublishDriver {
   async checkLogin(
     ids: string[],
   ): Promise<Record<string, { ok: boolean; reason?: string }>> {
+    if (this.mode === "plugin") {
+      const result = await this.bridge.panel(
+        "checkLogin",
+        [ids],
+        120000,
+      );
+      return result && result.ok ? result.result : {};
+    }
     return this.run(async () => {
       const loaded = await this.load();
       const result: Record<
@@ -203,6 +278,29 @@ export class PublishDriver {
     });
   }
 
+  async openTrafficLogin(target: {
+    chromePort?: number;
+    chromeProfile?: string;
+    accountId?: string;
+  }): Promise<void> {
+    if (this.mode === "plugin")
+      throw new Error(
+        "账号流量登录要用 direct 驱动方式，插件方式不支持多账号浏览器",
+      );
+    const settings = {
+      ...this.settings,
+      chromePort: target.chromePort,
+      chromeProfile: target.chromeProfile,
+    } as PublishSettings;
+    await shim.withBrowser(settings, async () => {
+      await shim.launchChrome({ foreground: true });
+      await (globalThis as any).chrome.tabs.create({
+        url: "https://member.bilibili.com/",
+        active: true,
+      });
+    });
+  }
+
   close(): void {
     shim.closeConnection();
   }
@@ -215,10 +313,12 @@ export class PublishDriver {
     },
     fn: (scoped: PublishDriver) => Promise<T>,
   ): Promise<T> {
-    if (this.mode === "plugin")
-      throw new Error(
-        "账号流量需要 direct 驱动方式，插件方式暂不支持多账号浏览器",
-      );
+    if (this.mode === "plugin") {
+      if (target.accountId && target.accountId !== "default")
+        throw new Error("B站多账号要用 direct 驱动方式");
+      await this.ensure();
+      return fn(this);
+    }
     const settings = {
       ...this.settings,
       chromePort: target.chromePort,

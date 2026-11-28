@@ -77,5 +77,13 @@ it("returns empty batches without touching Chrome", async () => {
   await expect(actions.publishEpisode(project)).rejects.toThrow(
     "发布助手",
   );
+  expect(actions.planDirectory(project)).toBe("动作测试");
+  expect(repo.getEpisode("run-test")).toMatchObject({
+    name: "动作测试",
+  });
+  expect(repo.getTask("run-test", "bilibili")).toMatchObject({
+    state: "planned",
+  });
+  expect(actions.planDirectory(project)).toBeNull();
   db.close();
 });

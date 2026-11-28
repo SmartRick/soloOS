@@ -86,19 +86,19 @@
 | 转化与销售 React 1:1 | 已切换并完成非销售站点对照：4 个指标卡、每日注册/收入柱图、渠道表、按期漏斗和空状态均与旧页一致；销售看板结构已重写，待真实销售数据对照 |
 | 发布档案列表 React 1:1 | 已切换并完成首轮同数据/同视口内容区对照：旧页与 React 页卡片均为 x=250、y=87、350.4×367.85（764px 内容区、14px page padding）；旧页内部 topbar/h1/lead 按新壳规则隐藏，React 页同步省略 |
 | 发布档案详情/复盘 React 1:1 | 已切换：`/publishing?view=#/ep/:id` 走 React 详情；`取链接、对状态` 接 `POST /api/publish/episodes/:id/sync`，`采这一期的流量` 接 `POST /api/publish/episodes/:id/metrics`，均使用新 `PublishActions` + `PublishDriver` |
-| 系统与集成 React 1:1 | 已切换并完成同数据/同视口对照：健康卡、平台行、B站账号表单、飞书/知识站表单、收入来源、自动任务和最近动态 `innerText` 一致，页面高度同为 `1898px`；配置保存已接新 `PUT /api/publish/settings`，体检/登录/采集/同步动作待执行器迁移 |
+| 系统与集成 React 1:1 | 已切换并完成同数据/同视口对照：健康卡、平台行、B站账号表单、飞书/知识站表单、收入来源、自动任务和最近动态 `innerText` 一致，页面高度同为 `1898px`；配置保存已接新 `PUT /api/publish/settings`，体检/登录/采集/同步/站点测试/小鹅通同步均已接新接口 |
 | 手机小组件 React 1:1 | 已切换并完成同数据对照：安装步骤、复制按钮、说明和脚本代码与旧页一致（地址/接口路径按新服务替换）；新增 `/api/publish/widget` 与 `/api/publish/widget/code`，用 `web.widgetToken` 鉴权 |
-| 旧后端删除 | 未开始，等页面和后端契约全部通过 |
+| 旧后端删除 | 进行中：新应用已不导入 `src/`；后端动作、daemon、小鹅通和开发桥迁完后删除旧运行时 |
 
 ### 剩余后端缺口
 
-- 已迁：`driver`、专用 Chrome/chrome-shim 的 direct 模式、插件目录解析、`links`/`checkLogin`、`metrics` 采集器、`followers` 采集器、账号作品三平台采集、账号流量锁/历史/身份校验、`sync` 状态回填、粉丝历史补齐、飞书卡片通知与测试、普通知识站同步、小鹅通历史/实时/订单/退款同步。
-- 已迁发布执行：`validate`、发布前查重（X/YouTube/Instagram/Threads/知识站）、批次 `runBatch`、状态映射、截图存档、手动平台停点、自动提交、防重锁。
-- 已迁守护进程：5 分钟循环、等待发布提醒、到点取链接、头 72 小时加密采样、平台保活、每日流量/粉丝、每日体检、小鹅通 10 分钟同步。
-- 仍差：`scanPlans` 自动登记、`adopt` 往期登记、`submit` 手动补交、X 长文模式、登录掉线后 20 分钟自动补跑、复盘/周报定时通知、系统页站点测试；`plugin` 驱动模式（开发桥）仍未迁。
-- 页面动作：站点测试仍占位；取链接/采流量/采粉丝/账号流量/体检/登录/飞书测试/普通站点同步/小鹅通同步/发布批次已接新接口。
+- 已迁：`driver` 的 direct 与 plugin 两种模式（开发桥）、专用 Chrome/chrome-shim、插件目录解析、`links`/`checkLogin`、`metrics` 采集器、`followers` 采集器、账号作品三平台采集、账号流量锁/历史/身份校验、`sync` 状态回填、粉丝历史补齐、飞书卡片通知与测试、普通知识站同步、小鹅通历史/实时/订单/退款同步。
+- 已迁发布执行：`validate`、发布前查重（X/YouTube/Instagram/Threads/知识站）、批次 `runBatch`、状态映射、截图存档、手动平台停点、自动提交、防重锁、开跑前登录检查、20 分钟扫码补跑、平台级通知、`plan`/`scanPlans`/`adopt`、`submit` 手动补交。
+- 已迁守护进程：5 分钟循环、30 分钟扫描新计划、等待发布提醒、到点取链接、知识站定时前 30 分钟建课与上线检查、头 72 小时加密采样、平台保活、每日流量/粉丝/账号作品、第 1/3/7 天复盘与周一成周报、晚间登录预检、每日体检、小鹅通 10 分钟同步。
+- 仍差：X 长文模式（`article+quote` 仍只在作者本地插件环境可用，新服务会明确拒绝而不是按普通帖发）；NAS 自动挂载/重连（macOS 专用）；真实站点与小鹅通数据验收。
+- 页面动作：无占位；取链接/采流量/采粉丝/账号流量/账号登录页/体检/登录/飞书测试/普通站点同步/小鹅通同步/站点测试/发布批次/计划登记/往期登记/手动补交均已接新接口。
 - 真实站点与销售数据验收：当前 demo 只有非销售站点，`vSales` 分支还差真实小鹅通数据对照。
-- 新应用已删除 operations worker、`/api/operations/*` 代理、`OriginalOperationsPage` 和旧 iframe；`src/*.mjs`、`config.json`、`data/hub.db` 仍保留为尚未迁完的发布执行逻辑参考，最终一起删除。
+- 新应用已删除 operations worker、`/api/operations/*` 代理、`OriginalOperationsPage` 和旧 iframe；`src/*.mjs`、`config.json`、`data/hub.db` 仍保留为迁移对照参考，后端验收后一起删除。
 
 ### 首轮对照记录（发布档案列表，2026-11-28）
 

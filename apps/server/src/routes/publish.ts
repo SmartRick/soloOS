@@ -211,6 +211,24 @@ export function registerPublishRoutes(
     ctx.publishActions.collectAllMetrics(),
   );
 
+  app.post("/api/publish/plan", async (request) => {
+    const body = parse(runBody.partial(), request.body ?? {});
+    if (body.dir) {
+      const name = ctx.publishActions.planDirectory(
+        path.resolve(body.dir),
+      );
+      return { planned: name ? [name] : [], name };
+    }
+    return { planned: ctx.publishActions.scanPlans() };
+  });
+
+  app.post("/api/publish/adopt", async (request) => {
+    const body = parse(runBody.pick({ dir: true }), request.body ?? {});
+    return ctx.publishActions.adoptEpisode(
+      path.resolve(body.dir),
+    );
+  });
+
   app.post("/api/publish/run", async (request) => {
     const body = parse(runBody, request.body ?? {});
     return ctx.publishActions.publishEpisode(body.dir, {
@@ -218,6 +236,32 @@ export function registerPublishRoutes(
       force: body.force,
       now: body.now,
     });
+  });
+
+  app.post("/api/publish/submit", async (request) => {
+    const body = parse(
+      z.object({
+        id: z.string().min(1).max(200),
+        platform: z.string().min(1).max(40),
+      }),
+      request.body ?? {},
+    );
+    return ctx.publishActions.submitEpisode(
+      body.id,
+      body.platform,
+    );
+  });
+
+  app.post("/api/publish/site/test", async (request) => {
+    const body = parse(
+      z.object({
+        base: z.string().max(2000).optional(),
+        adminPath: z.string().max(500).optional(),
+        dashboardApi: z.string().max(500).optional(),
+      }),
+      request.body ?? {},
+    );
+    return ctx.publishActions.testSite(body);
   });
 
   app.post("/api/publish/sales/sync", async () => {
@@ -247,6 +291,14 @@ export function registerPublishRoutes(
     const body = parse(platformBody, request.body ?? {});
     await ctx.publishActions.openLogin(body.platforms ?? []);
     return { ok: true };
+  });
+
+  app.post("/api/publish/account-login", async (request) => {
+    const body = parse(
+      z.object({ id: z.string().min(1).max(80) }),
+      request.body ?? {},
+    );
+    return ctx.publishActions.openAccountLogin(body.id);
   });
 
   app.post("/api/publish/integrations/feishu/test", async (request) => {
