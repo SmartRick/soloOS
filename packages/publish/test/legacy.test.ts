@@ -131,5 +131,12 @@ it("reconstructs the legacy episode shape and serves project covers", async () =
     result: "演示",
   });
   expect(board.site.sales).toBeUndefined();
+  const convert = legacy.convert();
+  expect(convert.siteOn).toBe(false);
+  expect(convert.site.days).toHaveLength(0);
+  const traffic = legacy.traffic();
+  expect(traffic.accountTraffic?.statuses).toHaveLength(3);
+  expect(traffic.accountTraffic?.videos).toHaveLength(0);
+  expect(traffic.accountError).toBe("");
   db.close();
 });

@@ -10,6 +10,7 @@ import type {
 import type { PublishConfigService } from "./config.js";
 import { PublishReviewService, type PublishReviewResult } from "./review.js";
 import { buildSalesSummary } from "./sales.js";
+import { publishAccountTargets } from "./accounts.js";
 
 const NAMES: Record<string, string> = {
   bilibili: "B站",
@@ -191,6 +192,112 @@ export class PublishLegacyService {
   overview() {
     return {
       episodes: this.repo.episodes().map((episode) => this.view(episode)),
+      now: new Date().toISOString(),
+    };
+  }
+
+  traffic() {
+    const settings = this.config.get();
+    const site = settings.site;
+    let accountTraffic:
+      | (ReturnType<PublishRepository["accountTraffic"]> & {
+          accounts: Array<{
+            id: string;
+            platform: string;
+            name: string;
+            accountId?: string;
+          }>;
+          direct: boolean;
+        })
+      | null = null;
+    let accountError = "";
+    try {
+      const targets = publishAccountTargets(settings);
+      accountTraffic = {
+        ...this.repo.accountTraffic(targets.map((target) => target.id)),
+        accounts: targets.map(({ id, platform, name, accountId }) => ({
+          id,
+          platform,
+          name,
+          accountId,
+        })),
+        direct: settings.driver === "direct",
+      };
+    } catch (error) {
+      accountError =
+        error instanceof Error ? error.message : String(error);
+    }
+    return {
+      episodes: this.repo
+        .episodes()
+        .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
+        .map((episode) => this.view(episode)),
+      followers: this.repo.followers({ days: 40 }).map((follower) => ({
+        day: follower.day,
+        platform: follower.platform,
+        total: follower.total,
+        gain: follower.gain,
+        loss: follower.loss,
+        source: follower.source,
+      })),
+      samples: this.repo.allSamples(100000).map((sample) => ({
+        ts: sample.ts,
+        episode_id: sample.episodeId,
+        platform: sample.platform,
+        views: sample.views,
+      })),
+      platforms: this.platforms(),
+      siteOn: Boolean(site),
+      siteSalesOnly: Boolean(site?.salesOnly),
+      siteName: String(site?.name ?? ""),
+      accountTraffic,
+      accountError,
+      now: new Date().toISOString(),
+    };
+  }
+
+  convert() {
+    const settings = this.config.get();
+    const site = settings.site;
+    const siteOn = Boolean(site);
+    const siteSalesOnly = Boolean(site?.salesOnly);
+    const days = this.repo.siteDaily(400);
+    const sales =
+      siteOn && siteSalesOnly
+        ? buildSalesSummary({
+            days: days.map((day) => ({
+              day: day.day,
+              orders: day.orders,
+              revenue: day.revenue,
+              refund: day.refund,
+            })),
+            orders: this.repo.siteOrders(100),
+            syncedAt: this.repo.getMeta("siteLiveSyncedAt"),
+            ordersSyncedAt: this.repo.getMeta("siteOrdersSyncedAt"),
+            error: this.repo.getMeta("siteError") ?? "",
+            ordersError: this.repo.getMeta("siteOrdersError") ?? "",
+          })
+        : null;
+    return {
+      episodes: this.repo
+        .episodes()
+        .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
+        .map((episode) => this.view(episode)),
+      siteOn,
+      siteSalesOnly,
+      siteName: String(site?.name ?? ""),
+      siteLogo: Boolean(site?.logo),
+      learn: settings.learnLinks === false ? "" : LEARN_URL,
+      site: {
+        days,
+        channels: siteOn && !siteSalesOnly ? this.repo.siteChannels() : [],
+        campaigns:
+          siteOn && !siteSalesOnly ? this.repo.siteCampaigns() : [],
+        campaignsOn:
+          siteOn && !siteSalesOnly &&
+          this.repo.getMeta("siteCampaigns") === "on",
+        ...(sales ? { sales } : {}),
+      },
       now: new Date().toISOString(),
     };
   }

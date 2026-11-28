@@ -350,6 +350,79 @@ export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
   files: string[];
 }
 
+export interface LegacyPublishConvert {
+  episodes: LegacyPublishEpisode[];
+  siteOn: boolean;
+  siteSalesOnly: boolean;
+  siteName: string;
+  siteLogo: boolean;
+  learn: string;
+  site: LegacyPublishBoard["site"];
+  now: string;
+}
+
+export interface LegacyPublishTraffic {
+  episodes: LegacyPublishEpisode[];
+  followers: Array<{
+    day: string;
+    platform: string;
+    total: number | null;
+    gain: number | null;
+    loss: number | null;
+    source: string;
+  }>;
+  samples: Array<{
+    ts: string;
+    episode_id: string;
+    platform: string;
+    views: number | null;
+  }>;
+  platforms: string[];
+  siteOn: boolean;
+  siteSalesOnly: boolean;
+  siteName: string;
+  accountTraffic: LegacyPublishAccountTraffic | null;
+  accountError: string;
+  now: string;
+}
+
+export interface LegacyPublishAccountVideo {
+  platform: string;
+  id: string;
+  title: string;
+  url: string;
+  publishedAt: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  favorites: number | null;
+  shares: number | null;
+  collectedAt: string;
+}
+
+export interface LegacyPublishAccountTraffic {
+  accounts: Array<{
+    id: string;
+    platform: string;
+    name: string;
+    accountId?: string;
+  }>;
+  videos: LegacyPublishAccountVideo[];
+  statuses: Array<{
+    id: string;
+    syncedAt: string | null;
+    count: number;
+    error: string;
+  }>;
+  history: Array<{
+    day: string;
+    platform: string;
+    views: number | null;
+    videos: number | null;
+  }>;
+  direct: boolean;
+}
+
 export interface LegacyPublishBoard {
   name: string;
   siteOn: boolean;
@@ -762,6 +835,10 @@ export const api = {
     ),
   publishLegacyBoard: () =>
     request<LegacyPublishBoard>("/api/publish/legacy/board"),
+  publishLegacyTraffic: () =>
+    request<LegacyPublishTraffic>("/api/publish/legacy/traffic"),
+  publishLegacyConvert: () =>
+    request<LegacyPublishConvert>("/api/publish/legacy/convert"),
   publishLegacyEpisode: (id: string) =>
     request<LegacyPublishEpisodeDetail>(
       `/api/publish/legacy/episodes/${encodeURIComponent(id)}`,

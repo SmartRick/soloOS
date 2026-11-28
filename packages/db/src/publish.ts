@@ -728,6 +728,76 @@ export class PublishRepository {
     }));
   }
 
+  accountTraffic(ids: string[]) {
+    if (!ids.length) return { videos: [], history: [], statuses: [] };
+    const placeholders = ids.map(() => "?").join(",");
+    const videos = (
+      this.db
+        .prepare(
+          `SELECT * FROM publish_account_videos
+            WHERE active=1 AND platform IN (${placeholders})
+            ORDER BY published_at DESC, platform, id`,
+        )
+        .all(...ids) as Row[]
+    ).map((row) => ({
+      platform: asString(row.platform),
+      id: asString(row.id),
+      title: asString(row.title),
+      url: asString(row.url),
+      publishedAt:
+        row.published_at == null ? null : asString(row.published_at),
+      views: asNumber(row.views),
+      likes: asNumber(row.likes),
+      comments: asNumber(row.comments),
+      favorites: asNumber(row.favorites),
+      shares: asNumber(row.shares),
+      collectedAt: asString(row.collected_at),
+    }));
+    const history = (
+      this.db
+        .prepare(
+          `SELECT day, platform, views, videos
+             FROM publish_account_traffic_daily
+            WHERE platform IN (${placeholders})
+              AND day >= date('now','-30 day')
+            ORDER BY day, platform`,
+        )
+        .all(...ids) as Row[]
+    ).map((row) => ({
+      day: asString(row.day),
+      platform: asString(row.platform),
+      views: asNumber(row.views),
+      videos: asNumber(row.videos),
+    }));
+    const saved = (
+      this.db
+        .prepare(
+          `SELECT platform AS id, synced_at AS syncedAt, count, error
+             FROM publish_account_traffic_state
+            WHERE platform IN (${placeholders})`,
+        )
+        .all(...ids) as Row[]
+    ).map((row) => ({
+      id: asString(row.id),
+      syncedAt: row.syncedAt == null ? null : asString(row.syncedAt),
+      count: asNumber(row.count) ?? 0,
+      error: asString(row.error),
+    }));
+    return {
+      videos,
+      history,
+      statuses: ids.map(
+        (id) =>
+          saved.find((row) => row.id === id) ?? {
+            id,
+            syncedAt: null,
+            count: 0,
+            error: "",
+          },
+      ),
+    };
+  }
+
   siteDaily(days = 90): PublishSiteDay[] {
     return (
       this.db

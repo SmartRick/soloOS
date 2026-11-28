@@ -1,3 +1,4 @@
+export * from "./accounts.js";
 export * from "./config.js";
 export * from "./legacy.js";
 export * from "./migrate.js";

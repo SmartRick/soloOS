@@ -80,6 +80,14 @@ export function registerPublishRoutes(
     ctx.publishLegacy.board(),
   );
 
+  app.get("/api/publish/legacy/traffic", async () =>
+    ctx.publishLegacy.traffic(),
+  );
+
+  app.get("/api/publish/legacy/convert", async () =>
+    ctx.publishLegacy.convert(),
+  );
+
   app.get("/api/publish/legacy/episodes/:id", async (request) => {
     const { id } = parse(episodeParams, request.params);
     const episode = ctx.publishLegacy.episode(id);
