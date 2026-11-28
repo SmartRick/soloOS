@@ -12,6 +12,8 @@
 - `apps/server` 同时暴露 `/mcp`（HTTP MCP）和 `mcp-stdio`，工具目录与内置 Agent 共用；`jobs.ts` 负责后台任务执行、重试、取消和重启恢复；
 - `src/`：旧发布链路，仍可运行，后续逐步迁移。
 
+**发布运营迁移红线：** 旧页面最终要在新版用 React 1:1 重写，视觉、字体、圆角、间距、图表和交互必须与旧页面一致；旧页面是验收基线，不是灵感来源。旧后端 `src/*.mjs` 逻辑迁到 `packages/publish` / `apps/server` 后删除，业务分支不能删改。完整规范见 [docs/operations-migration.md](docs/operations-migration.md)。
+
 完整说明见 [docs/engineering-architecture.md](docs/engineering-architecture.md)。
 需求与产品规划见 [docs/persona-intel-upgrade-plan.md](docs/persona-intel-upgrade-plan.md)。
 
