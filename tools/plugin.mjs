@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 export const STORE_ID = 'eaaipbilkhibicihiollecmbpneikpnj';
 export const STORE_URL = `https://chromewebstore.google.com/detail/${STORE_ID}`;
@@ -14,6 +15,24 @@ function readConfig() {
     path.resolve(process.cwd(), 'config.json');
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    /* 没有旧配置文件就试新库 */
+  }
+  const database =
+    process.env.MAITIAN_DB ||
+    path.resolve(process.cwd(), 'data', 'maitian.db');
+  try {
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          "SELECT value FROM publish_settings WHERE key='publish.config'",
+        )
+        .get();
+      return row?.value ? JSON.parse(row.value) : {};
+    } finally {
+      db.close();
+    }
   } catch {
     return {};
   }

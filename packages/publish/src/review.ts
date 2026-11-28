@@ -487,12 +487,10 @@ export class PublishReviewService {
           : ""
       }`,
     );
-    const hasMetrics = this.repo
-      .allMetrics(5000)
-      .some(
-        (metric) =>
-          metric.day >= dayOf(from) && metric.day <= dayOf(to),
-      );
+    const hasMetrics = this.repo.hasMetricsBetween(
+      dayOf(from),
+      dayOf(to),
+    );
     lines.push(
       hasMetrics
         ? `全平台新增播放 ${fmt(current.sum)}${versus(

@@ -381,6 +381,16 @@ export class PublishRepository {
     ).map(mapMetric);
   }
 
+  hasMetricsBetween(fromDay: string, toDay: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 AS found FROM publish_metrics WHERE day>=? AND day<=? LIMIT 1",
+        )
+        .get(fromDay, toDay),
+    );
+  }
+
   allMetrics(limit = 5000): PublishMetric[] {
     return (
       this.db
