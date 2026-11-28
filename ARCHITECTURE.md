@@ -8,7 +8,8 @@
 - `packages/db`：SQLite schema、迁移、仓储；
 - `packages/datax`：DataXAPI 原生 REST 客户端、缓存、预算、调用与媒体存档；
 - `packages/core`：画像、账号、对标、发现/推荐；
-- `packages/agent`：pi-agent 运行时与工具；
+- `packages/agent`：pi-agent 运行时、工具目录与 system prompt；
+- `apps/server` 同时暴露 `/mcp`（HTTP MCP）和 `mcp-stdio`，工具目录与内置 Agent 共用；`jobs.ts` 负责后台任务执行、重试、取消和重启恢复；
 - `src/`：旧发布链路，仍可运行，后续逐步迁移。
 
 完整说明见 [docs/engineering-architecture.md](docs/engineering-architecture.md)。

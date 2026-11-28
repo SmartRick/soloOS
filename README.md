@@ -21,7 +21,8 @@
 </p>
 
 > **一句话**：麦田是 Agent 驱动的自媒体发布工作台——你对 AI 说一句「整理发布」，一期视频填好七个平台，数据每天自己回来。
-> **工程化重构（新）**：本仓库现在包含 `apps/` + `packages/` 的 TypeScript 工作台（画像、对标账号、每日情报、DataXAPI 原生调用与存档、pi-agent + assistant-ui）。旧 `src/` 发布链路保留运行，见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+> **工程化重构（新）**：本仓库现在包含 `apps/` + `packages/` 的 TypeScript 工作台（画像、对标账号、每日情报、内容库稿件与版本、DataXAPI 原生调用与存档、pi-agent + assistant-ui）。旧 `src/` 发布链路保留运行，见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+> **Agent 能力**：支持链接导入、@ 引用、图片附件和内容库回写；验收标准见 [Agent 验收](docs/agent-evaluation.md)，工具通过 [MCP](docs/mcp.md) 可被其他 Agent 调用。
 > **一行装好**：`bash -c "$(curl -fsSL https://raw.githubusercontent.com/CzzzzzzJ/mdldm-maitian/main/scripts/install.sh)"`（Windows 见[下文](#一行装好)）· 用麦田做出了东西？[来晒案例](SHOWCASE.md)
 
 一个人做内容，要发六七个平台，每个平台的文案、封面、发布形式都不一样；发完还想知道哪期起来了、哪个平台涨粉、哪个平台真的带来了付费。麦田就是我自己每天在用的那套工作台：

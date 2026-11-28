@@ -111,7 +111,7 @@ DATAXAPI_DAILY_BUDGET_USD=2.0
 DATAXAPI_MIN_INTERVAL_MS=250
 
 AGENT_PROVIDER=deepseek
-AGENT_MODEL=deepseek-chat
+AGENT_MODEL=deepseek-flash
 AGENT_API_KEY=
 ```
 
@@ -152,6 +152,9 @@ data/
 - 灵感/选题：`library_items`
 - 记忆：`insights` + `insights_fts`
 - Agent：`agent_runs`
+- 会话附件：`chat_attachments`（本地文件路径，不存 base64）
+- 对标趋势：`author_snapshots`、`post_snapshots`
+- 调度/复盘：`persona_schedules`、`review_snapshots`
 - DataX：`datax_calls`、`datax_cache`、`datax_spend`、`media_assets`
 - 任务：`jobs`
 
@@ -182,6 +185,20 @@ data/
 | POST | `/api/media/archive` | 调用 DataX 取无水印地址并下载存档 |
 | GET | `/api/archive/spend` | 今日花费 |
 | POST | `/api/agent/chat` | Agent SSE 对话 |
+| GET | `/api/jobs` | 后台任务列表（可按画像/状态筛选） |
+| GET | `/api/jobs/:id` | 后台任务详情 |
+| POST | `/api/jobs/:id/cancel` | 取消任务 |
+| POST | `/api/jobs/:id/retry` | 重试失败/取消的任务 |
+| POST | `/api/personas/:id/jobs/discover` | 排队采集与推荐 |
+| POST | `/api/personas/:id/jobs/refresh-benchmarks` | 排队批量刷新对标 |
+| POST | `/api/personas/:id/jobs/sync-benchmark` | 排队同步单个对标 |
+| POST | `/api/personas/:id/jobs/import` | 排队导入作品/账号链接 |
+| GET/PUT | `/api/personas/:id/schedule` | 定时情报/复盘时间与平台 |
+| GET | `/api/personas/:id/reviews` | 复盘快照列表 |
+| POST | `/api/personas/:id/reviews/run` | 排队生成今日复盘 |
+| POST | `/api/personas/:id/conversations/:cid/attachments` | 上传会话图片到本地 |
+| GET | `/api/personas/:id/attachments/:aid/file` | 读取本地会话附件 |
+| GET | `/api/personas/:id/attachments/usage` | 附件占用与配额 |
 
 错误映射：
 
@@ -225,13 +242,16 @@ data/
 `packages/agent/`：
 
 - `AgentService` 使用 pi-agent-core，按请求创建 Agent；
-- system prompt 注入画像上下文 + 最近洞察 + 工具说明；
-- 工具：画像、对标、内容、存档、灵感/选题、洞察、花费；
+- system prompt 注入画像上下文、本轮引用、当前内容库条目、最近对话和工具说明；
+- 工具：画像/账号、对标、内容详情、链接导入、推荐/采集、内容库（含正文和版本）、文件夹、洞察、存档、花费；
+- 支持图片附件（`agent.prompt(text, images)`），默认模型 `deepseek-flash` 支持视觉；
 - SSE 事件：`text` / `tool` / `error` / `done`；
-- Agent UI 用 assistant-ui 的 `LocalRuntime` + 自定义 adapter 消费 SSE；
+- Agent UI 用 assistant-ui 的 `LocalRuntime` + 自定义 adapter 消费 SSE，支持 @ 引用对标/内容库和图片附件；
 - 工具结果进入 `agent_runs`，可审计。
 
-**权限原则：** 读工具自动执行；写入灵感/选题可执行；发布/删除/改配置必须人工确认。当前没有把发布工具暴露给 Agent。
+**权限原则：** 读工具自动执行；写内容库、文件夹、洞察可执行，但带 persona 归属校验和 `expectedRevision` 防覆盖；发布/删除账号/改配置必须人工确认。当前没有把发布工具暴露给 Agent。
+
+**MCP：** `apps/server/src/mcp.ts` 复用同一套 `createAgentTools`，通过 `/mcp`（Streamable HTTP）和 `mcp-stdio` 暴露给其他 Agent；另有 `agent_ask` 暴露完整 Agent。详见 [mcp.md](mcp.md)。
 
 ## 12. 旧链路迁移策略
 
@@ -266,24 +286,37 @@ pnpm test
 - 对标账号：主页链接/ID 解析、资料同步、最近作品采集、基线计算；
 - DataXAPI 原生 REST：调用、缓存、日预算、Idempotency-Key、错误映射；
 - 存档：每次调用写 `datax_calls` + 原始 JSON，媒体可下载到 `archive/media`，UI 可查看原始响应/媒体文件；
-- 每日情报：抖音关键词搜索/低粉榜 + 小红书蒲公英热门 → 打分 → 推荐理由 → 收藏灵感/加入选题；
+- 每日情报：抖音关键词搜索/低粉榜 + 小红书蒲公英热门 → 打分 → 推荐理由 → 加入内容库；
 - Agent：pi-agent 工具调用（画像、对标、内容、存档、灵感/选题、洞察、花费），SSE 流式，assistant-ui 对话界面；
 - React 工作台：总览、每日情报、画像账号、对标、灵感/选题、数据存档、Agent 七个页面，沿用原大屏设计 token。
+
+已完成（2026-11-26）：
+
+- 内容库从“收藏夹”升级为稿件：正文/来源备注分离、自动保存、`revision` + 版本历史/恢复、文件夹分组、卡片视图、3:4 封面；
+- 每日情报移除“收藏”动作，内容统一进入内容库；
+- Agent 支持链接导入（作品/作者 → 内容库/对标）、内容库读写、@ 引用对标/内容、图片附件；
+- `deepseek-flash` 视觉模型接入，Agent 系统提示和验收标准见 [agent-evaluation.md](agent-evaluation.md)；
+- MCP（HTTP + stdio）暴露 Agent 工具目录，见 [mcp.md](mcp.md)；
+- 任务执行器 + 「任务与调度」页面：排队/运行/失败/取消/重试、定时情报/复盘、复盘快照；
+- 会话图片本地存储（`chat_attachments` + 配额），封面和作者头像写入媒体存档；
+- 指标口径统一、内容详情趋势、对标粉丝/互动趋势。
 
 尚未完成：
 
 - 同平台多账号的发布链路隔离（数据模型/配置已有，Chrome profile 还未接入发布）；
+- 账号采集任务尚未接入；转录基础版已落 `content_analysis`，LLM 结构化拆解仍待补；
 - 爆款转写/结构化解析、改写包、复盘归因、长期记忆自动沉淀；
+- 内容库 → 发布工程创建与状态回流（`library_items.episode_id` 仍为空）；
 - 推荐反馈学习与排序校准；
 - 发布工具暴露给 Agent（当前刻意不暴露）。
 
 ## 15. 下一步
 
-1. 把 `own_accounts` 的 Chrome profile/port 接入发布链路，实现同平台多账号；
-2. 增加 `content_analysis` 的转写 + LLM 结构化解析；
-3. 把推荐理由升级为“专业运营解释”，并接反馈学习；
-4. 增加画像周报/归因；
-5. 接入改写包与 `maitian-publish`；
+1. 把 LLM 结构化拆解和账号采集任务接入 `jobs`；
+2. 接小红书/抖音完整内容与转录，落地 `content_analysis`；
+3. 内容库创作包 → `发布素材.md` → `publish.json` → 发布工程，回填 `episode_id`；
+4. 用推荐反馈校准排序，补画像周报/归因；
+5. 继续用 `pnpm eval:agent` 做回归，重点盯约束执行和判断一致性；
 6. 用 Fastify `inject` 和 mock DataX 做路由级测试。
 
 ## 16. 原前端集成约束
