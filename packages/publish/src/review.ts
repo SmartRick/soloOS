@@ -193,7 +193,7 @@ export class PublishReviewService {
       }
     }
 
-    const campaign = options.campaign ?? "";
+    const campaign = options.campaign ?? this.campaignOf(episode);
     const conv =
       site && !salesOnly && campaign
         ? this.repo.siteCampaign(campaign)
@@ -251,6 +251,14 @@ export class PublishReviewService {
       favorites: row.favorites ?? 0,
       shares: row.shares ?? 0,
     };
+  }
+
+  private campaignOf(episode: PublishEpisode): string {
+    const project = this.repo.getSnapshot(episode.id)?.project ?? {};
+    const match = JSON.stringify(project.platforms ?? {}).match(
+      /utm_campaign=([\w-]+)/,
+    );
+    return match?.[1] ?? "";
   }
 
   private nickOf(episode: PublishEpisode): string {

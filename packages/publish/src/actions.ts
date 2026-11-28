@@ -20,6 +20,27 @@ import { notify } from "./feishu.js";
 import { createFollowerCollectors } from "./followers.js";
 import { createMetricCollectors } from "./metrics.js";
 
+function batchPlan(settings: PublishSettings): string[][] {
+  const batches = [...(settings.batches ?? [])];
+  const rest = [
+    "bilibili",
+    "xhs",
+    "douyin",
+    "channels",
+    "youtube",
+    "x",
+    "instagram",
+    "threads",
+    "zsz",
+  ].filter(
+    (platform) =>
+      !batches.flat().includes(platform) &&
+      canPublish(platform, settings),
+  );
+  if (rest.length) batches.push(rest);
+  return batches;
+}
+
 const NAMES: Record<string, string> = {
   bilibili: "B站",
   douyin: "抖音",
@@ -671,14 +692,23 @@ export class PublishActions {
         settings,
         `🔑 ${episode.name}\n这些平台没登录：${loggedOut
           .map((platform) => NAMES[platform] ?? platform)
-          .join("、")}\n请现在在专用 Chrome 里扫码，其他平台先跑\n${loggedOut
+          .join("、")}\n请现在在专用 Chrome 里扫码，其他平台先跑；扫完 20 分钟内会自动补跑\n${loggedOut
           .map((platform) => loginPages[platform] ?? "")
           .filter(Boolean)
           .join("\n")}`,
       );
+    const order = batchPlan(settings)
+      .map((batch) =>
+        batch
+          .filter((platform) => todo.includes(platform))
+          .map((platform) => NAMES[platform] ?? platform)
+          .join("+"),
+      )
+      .filter(Boolean)
+      .join(" → ");
     await notify(
       settings,
-      `🚀 开始发布：${episode.name}\n定时：${project.schedule ? project.schedule.replace("T", " ").slice(0, 16) : "立即"}\n本轮：${todo.map((platform) => NAMES[platform] ?? platform).join("、")}`,
+      `🚀 开始发布：${episode.name}\n定时：${project.schedule ? project.schedule.replace("T", " ").slice(0, 16) : "立即"}\n本轮：${todo.map((platform) => NAMES[platform] ?? platform).join("、")}\n顺序：${order}`,
     );
     const last: Record<string, any> = {};
     const onState = (state: any) => {
@@ -733,23 +763,7 @@ export class PublishActions {
           }，${detail}${this.helpTip(settings)}`,
         );
     };
-    const batches = [...(settings.batches ?? [])];
-    const rest = [
-      "bilibili",
-      "xhs",
-      "douyin",
-      "channels",
-      "youtube",
-      "x",
-      "instagram",
-      "threads",
-      "zsz",
-    ].filter(
-      (platform) =>
-        !batches.flat().includes(platform) &&
-        canPublish(platform, settings),
-    );
-    if (rest.length) batches.push(rest);
+    const batches = batchPlan(settings);
     const started: string[] = [];
     for (const batch of batches) {
       const current = batch.filter((platform) =>
