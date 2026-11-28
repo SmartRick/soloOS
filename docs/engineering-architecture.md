@@ -176,7 +176,12 @@ data/
 | GET | `/api/personas/:id/recommendations` | 推荐列表 |
 | PATCH | `/api/recommendations/:id` | 标记 new/seen/saved/ignored |
 | GET | `/api/personas/:id/posts` | 已采集内容 |
-| GET/POST | `/api/personas/:id/library` / `/api/library` | 灵感/选题 |
+| GET/POST | `/api/personas/:id/library` / `/api/library` | 内容库列表 / 新建 |
+| PATCH | `/api/personas/:personaId/library/:id` | 保存稿件，`expectedRevision` 冲突返回 409 |
+| GET/POST | `/api/personas/:personaId/library/:id/proposals` | 条目的待确认建议 / 新建建议 |
+| GET | `/api/personas/:personaId/library-proposals` | 画像待确认建议 |
+| POST | `/api/personas/:personaId/library-proposals/:id/apply` | 应用建议（`force` 可应用到最新版本） |
+| POST | `/api/personas/:personaId/library-proposals/:id/discard` | 忽略建议 |
 | GET/POST | `/api/personas/:id/insights` / `/api/insights` | 长期记忆 |
 | GET | `/api/archive/calls` | DataX 调用记录 |
 | GET | `/api/archive/calls/:id/raw` | 原始响应 JSON |
@@ -243,13 +248,13 @@ data/
 
 - `AgentService` 使用 pi-agent-core，按请求创建 Agent；
 - system prompt 注入画像上下文、本轮引用、当前内容库条目、最近对话和工具说明；
-- 工具：画像/账号、对标、内容详情、链接导入、推荐/采集、内容库（含正文和版本）、文件夹、洞察、存档、花费；
+- 工具：画像/账号、对标、内容详情、链接导入、推荐/采集、内容库（含正文、版本和待确认建议）、文件夹、洞察、存档、花费；
 - 支持图片附件（`agent.prompt(text, images)`），默认模型 `deepseek-flash` 支持视觉；
 - SSE 事件：`text` / `tool` / `error` / `done`；
 - Agent UI 用 assistant-ui 的 `LocalRuntime` + 自定义 adapter 消费 SSE，支持 @ 引用对标/内容库和图片附件；
 - 工具结果进入 `agent_runs`，可审计。
 
-**权限原则：** 读工具自动执行；写内容库、文件夹、洞察可执行，但带 persona 归属校验和 `expectedRevision` 防覆盖；发布/删除账号/改配置必须人工确认。当前没有把发布工具暴露给 Agent。
+**权限原则：** 读工具自动执行；写内容库默认生成待确认建议，用户在内容库查看 diff 后应用；文件夹、洞察可直接写，但带 persona 归属校验和 `expectedRevision` 防覆盖；发布/删除账号/改配置必须人工确认。当前没有把发布工具暴露给 Agent。
 
 **MCP：** `apps/server/src/mcp.ts` 复用同一套 `createAgentTools`，通过 `/mcp`（Streamable HTTP）和 `mcp-stdio` 暴露给其他 Agent；另有 `agent_ask` 暴露完整 Agent。详见 [mcp.md](mcp.md)。
 
@@ -295,6 +300,7 @@ pnpm test
 - 内容库从“收藏夹”升级为稿件：正文/来源备注分离、自动保存、`revision` + 版本历史/恢复、文件夹分组、卡片视图、3:4 封面；
 - 每日情报移除“收藏”动作，内容统一进入内容库；
 - Agent 支持链接导入（作品/作者 → 内容库/对标）、内容库读写、@ 引用对标/内容、图片附件；
+- Agent 修改稿件默认走 `library_propose`，内容库编辑窗口展示逐行 diff、基线与当前版本，支持应用/强制应用/忽略；
 - `deepseek-flash` 视觉模型接入，Agent 系统提示和验收标准见 [agent-evaluation.md](agent-evaluation.md)；
 - MCP（HTTP + stdio）暴露 Agent 工具目录，见 [mcp.md](mcp.md)；
 - 任务执行器 + 「任务与调度」页面：排队/运行/失败/取消/重试、定时情报/复盘、复盘快照；
@@ -305,7 +311,7 @@ pnpm test
 
 - 同平台多账号的发布链路隔离（数据模型/配置已有，Chrome profile 还未接入发布）；
 - 账号采集任务尚未接入；转录基础版已落 `content_analysis`，LLM 结构化拆解仍待补；
-- 爆款转写/结构化解析、改写包、复盘归因、长期记忆自动沉淀；
+- LLM 深层结构化拆解、改写包、复盘归因、长期记忆自动沉淀；
 - 内容库 → 发布工程创建与状态回流（`library_items.episode_id` 仍为空）；
 - 推荐反馈学习与排序校准；
 - 发布工具暴露给 Agent（当前刻意不暴露）。

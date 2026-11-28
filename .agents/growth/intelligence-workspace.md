@@ -32,3 +32,5 @@
 - 指标口径统一在 packages/shared/src/metrics.ts：互动 = 赞 + 2评 + 2藏 + 3转；有播放用播放作分母，否则用作者粉丝，并显示口径；缺播放不要算成 0。对标趋势用 author_snapshots + post_snapshots，demo 会补 14 天历史。
 
 - 2026-11-26 转写基础版：AnalysisService 调 xhs/douyin transcript.get（view full），done 时写 content_analysis（全文+segments+SRT+确定性特征），长视频 pending 时 JobRunner 建 content.transcript_poll 并 runAfter。UI 在 ContentDetail 显示开头类型/字数/句段/时长/全文/SRT 下载；图文内容不显示转写按钮。演示库会为所有 demo posts 生成 content_analysis。
+
+- 2026-11-28 Agent 建议式修改：v8 library_proposals 存 base_revision + patch_json；Agent 默认走 library_propose，只有用户明确要求直接写入才用 library_update。应用建议用 library.update(expectedRevision=当前 revision) 生成 agent-proposal 版本，并 discardOthers；陈旧建议默认 409，UI 确认后可 force 应用到当前版本，diff 始终以当前稿件为基准。ProposalDiff 用行级 LCS，超过 25 万格降级为前后缀 diff；内容库卡片用 pending 建议数显示小红点。

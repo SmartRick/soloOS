@@ -53,7 +53,7 @@ stdio 进程会读取与 API 相同的 `.env`、`config` 和数据目录。
 | 对标 | `benchmark_list` `benchmark_add` `benchmark_sync` | 添加/同步对标账号（可能计费） |
 | 内容 | `posts_list` `content_get` `content_import` `content_analysis` `content_transcribe` | 本地内容、链接解析、导入作品/对标、转写与拆解 |
 | 推荐 | `recommendations_list` `discover_run` | 读取推荐、重新采集（计费） |
-| 内容库 | `library_list` `library_get` `library_create` `library_update` `library_save` | 稿件、阶段、正文、版本 |
+| 内容库 | `library_list` `library_get` `library_create` `library_propose` `library_update` `library_save` | 稿件、阶段、正文、版本、待确认建议 |
 | 文件夹 | `folder_list` `folder_create` `folder_delete` | 内容库分组 |
 | 任务 | `job_list` `job_get` `job_cancel` `job_retry` `job_discover` `job_import` | 后台采集/同步/导入任务 |
 | 记忆 | `insights_search` `insight_write` | 长期洞察 |
@@ -62,9 +62,9 @@ stdio 进程会读取与 API 相同的 `.env`、`config` 和数据目录。
 
 ### 写操作
 
-`content_import`、`benchmark_add`、`benchmark_sync`、`discover_run`、`library_create`、`library_update`、`library_save`、`folder_create`、`folder_delete`、`insight_write`、`job_discover`、`job_import` 都会写数据。`content_import`、`benchmark_add`、`benchmark_sync`、`discover_run`、`job_discover`、`job_import` 还会调用 DataXAPI 产生费用。
+`content_import`、`benchmark_add`、`benchmark_sync`、`discover_run`、`library_create`、`library_propose`、`library_update`、`library_save`、`folder_create`、`folder_delete`、`insight_write`、`job_discover`、`job_import` 都会写数据。`content_import`、`benchmark_add`、`benchmark_sync`、`discover_run`、`job_discover`、`job_import` 还会调用 DataXAPI 产生费用。
 
-`library_update` 支持 `expectedRevision`，版本不一致会拒绝覆盖；正文上限可以用 `maxChars` 强制校验。重复 `content_import` 或 `library_save` 不会覆盖已有稿件。
+`library_propose` 默认只生成待确认建议，不直接改稿件；建议带 `expectedRevision` 基线，用户在内容库查看 diff 后应用。`library_update` 用于用户明确要求跳过确认的直接写入，同样支持 `expectedRevision`；正文上限可以用 `maxChars` 强制校验。重复 `content_import` 或 `library_save` 不会覆盖已有稿件。
 
 ## 3. 客户端配置示例
 
@@ -113,7 +113,7 @@ stdio 进程会读取与 API 相同的 `.env`、`config` 和数据目录。
 2. `persona_context` → 读定位、受众、目标体量、关键词；
 3. `benchmark_list` / `recommendations_list` / `library_list` → 取当前状态；
 4. 需要新资料时再 `content_import`、`benchmark_sync` 或 `discover_run`；
-5. 写稿件用 `library_get` → `library_update`（带 `expectedRevision`）。
+5. 写稿件先 `library_get`；默认用 `library_propose` 提交建议（带 `expectedRevision`），只有明确要求直接写入时才用 `library_update`。
 
 ## 5. 验证
 
