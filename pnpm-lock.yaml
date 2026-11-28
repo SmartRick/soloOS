@@ -47,6 +47,9 @@ importers:
       '@maitian/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@maitian/publish':
+        specifier: workspace:*
+        version: link:../../packages/publish
       '@maitian/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -168,6 +171,15 @@ importers:
 
   packages/db:
     dependencies:
+      '@maitian/shared':
+        specifier: workspace:*
+        version: link:../shared
+
+  packages/publish:
+    dependencies:
+      '@maitian/db':
+        specifier: workspace:*
+        version: link:../db
       '@maitian/shared':
         specifier: workspace:*
         version: link:../shared

@@ -452,4 +452,195 @@ CREATE TABLE IF NOT EXISTS library_proposals (
 CREATE INDEX IF NOT EXISTS library_proposals_item ON library_proposals(item_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS library_proposals_persona ON library_proposals(persona_id, status, created_at DESC);
 ` },
+  {
+    version: 9,
+    name: "publishing-domain",
+    sql: `
+CREATE TABLE IF NOT EXISTS publish_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_episodes (
+  id TEXT PRIMARY KEY,
+  episode INTEGER,
+  name TEXT NOT NULL DEFAULT '',
+  dir TEXT NOT NULL DEFAULT '',
+  schedule TEXT,
+  created_at TEXT NOT NULL,
+  library_item_id INTEGER,
+  FOREIGN KEY (library_item_id) REFERENCES library_items(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS publish_episodes_created ON publish_episodes(created_at DESC);
+CREATE INDEX IF NOT EXISTS publish_episodes_library ON publish_episodes(library_item_id);
+
+CREATE TABLE IF NOT EXISTS publish_tasks (
+  episode_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  detail TEXT NOT NULL DEFAULT '',
+  url TEXT,
+  tab_id INTEGER,
+  updated_at TEXT NOT NULL,
+  published_at TEXT,
+  published_title TEXT,
+  PRIMARY KEY (episode_id, platform),
+  FOREIGN KEY (episode_id) REFERENCES publish_episodes(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS publish_tasks_state ON publish_tasks(state, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS publish_metrics (
+  day TEXT NOT NULL,
+  episode_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  views INTEGER,
+  likes INTEGER,
+  comments INTEGER,
+  favorites INTEGER,
+  shares INTEGER,
+  extra TEXT NOT NULL DEFAULT '{}',
+  collected_at TEXT NOT NULL,
+  PRIMARY KEY (day, episode_id, platform),
+  FOREIGN KEY (episode_id) REFERENCES publish_episodes(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS publish_metrics_episode ON publish_metrics(episode_id, day DESC);
+
+CREATE TABLE IF NOT EXISTS publish_samples (
+  ts TEXT NOT NULL,
+  episode_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  views INTEGER,
+  likes INTEGER,
+  comments INTEGER,
+  favorites INTEGER,
+  shares INTEGER,
+  PRIMARY KEY (ts, episode_id, platform),
+  FOREIGN KEY (episode_id) REFERENCES publish_episodes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS publish_snapshots (
+  episode_id TEXT PRIMARY KEY,
+  taken_at TEXT NOT NULL,
+  project TEXT NOT NULL,
+  FOREIGN KEY (episode_id) REFERENCES publish_episodes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS publish_followers (
+  day TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  total INTEGER,
+  gain INTEGER,
+  loss INTEGER,
+  source TEXT NOT NULL DEFAULT '',
+  collected_at TEXT NOT NULL,
+  PRIMARY KEY (day, platform)
+);
+
+CREATE TABLE IF NOT EXISTS publish_site_daily (
+  day TEXT PRIMARY KEY,
+  reg INTEGER,
+  vip INTEGER,
+  orders INTEGER,
+  revenue REAL,
+  refund REAL,
+  paid_users INTEGER,
+  visitors INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS publish_site_orders (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  amount REAL,
+  status TEXT NOT NULL DEFAULT '',
+  time TEXT,
+  kind TEXT
+);
+CREATE INDEX IF NOT EXISTS publish_site_orders_time ON publish_site_orders(time DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS publish_site_campaigns (
+  campaign TEXT PRIMARY KEY,
+  sources TEXT NOT NULL DEFAULT '',
+  reg INTEGER,
+  vip INTEGER,
+  orders INTEGER,
+  revenue REAL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_site_channels (
+  source TEXT PRIMARY KEY,
+  label TEXT NOT NULL DEFAULT '',
+  reg INTEGER,
+  vip INTEGER,
+  orders INTEGER,
+  revenue REAL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_board_records (
+  tbl TEXT NOT NULL,
+  key TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  PRIMARY KEY (tbl, key)
+);
+
+CREATE TABLE IF NOT EXISTS publish_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  episode_id TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS publish_logs_episode ON publish_logs(episode_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS publish_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_account_videos (
+  platform TEXT NOT NULL,
+  id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  published_at TEXT,
+  views INTEGER,
+  likes INTEGER,
+  comments INTEGER,
+  favorites INTEGER,
+  shares INTEGER,
+  extra TEXT NOT NULL DEFAULT '{}',
+  collected_at TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (platform, id)
+);
+
+CREATE TABLE IF NOT EXISTS publish_account_traffic_daily (
+  day TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  views INTEGER,
+  videos INTEGER,
+  collected_at TEXT NOT NULL,
+  PRIMARY KEY (day, platform)
+);
+
+CREATE TABLE IF NOT EXISTS publish_account_traffic_state (
+  platform TEXT PRIMARY KEY,
+  synced_at TEXT,
+  count INTEGER,
+  error TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS publish_account_traffic_identity (
+  platform TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_account_traffic_lock (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  owner TEXT,
+  until INTEGER
+);
+` },
 ];

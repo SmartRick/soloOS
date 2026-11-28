@@ -1,0 +1,687 @@
+import {
+  asNumber,
+  asString,
+  nowIso,
+  parseJson,
+  type DB,
+  type Row,
+} from "./helpers.js";
+
+export interface PublishEpisode {
+  id: string;
+  episode: number | null;
+  name: string;
+  dir: string;
+  schedule: string | null;
+  createdAt: string;
+  libraryItemId: number | null;
+}
+
+export interface PublishTask {
+  episodeId: string;
+  platform: string;
+  state: string;
+  detail: string;
+  url: string | null;
+  tabId: number | null;
+  updatedAt: string;
+  publishedAt: string | null;
+  publishedTitle: string | null;
+}
+
+export interface PublishMetric {
+  day: string;
+  episodeId: string;
+  platform: string;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  favorites: number | null;
+  shares: number | null;
+  extra: Record<string, unknown>;
+  collectedAt: string;
+}
+
+export interface PublishFollower {
+  day: string;
+  platform: string;
+  total: number | null;
+  gain: number | null;
+  loss: number | null;
+  source: string;
+  collectedAt: string;
+}
+
+export interface PublishLog {
+  id: number;
+  ts: string;
+  episodeId: string;
+  platform: string;
+  action: string;
+  result: string;
+}
+
+export interface PublishSnapshot {
+  episodeId: string;
+  takenAt: string;
+  project: Record<string, unknown>;
+}
+
+export interface PublishSiteDay {
+  day: string;
+  reg: number | null;
+  vip: number | null;
+  orders: number | null;
+  revenue: number | null;
+  refund: number | null;
+  paidUsers: number | null;
+  visitors: number | null;
+}
+
+export interface PublishSiteOrder {
+  id: string;
+  title: string;
+  amount: number | null;
+  status: string;
+  time: string | null;
+  kind: string | null;
+}
+
+export interface PublishSiteChannel {
+  source: string;
+  label: string;
+  reg: number | null;
+  vip: number | null;
+  orders: number | null;
+  revenue: number | null;
+  updatedAt: string;
+}
+
+export interface PublishAccountVideo {
+  platform: string;
+  id: string;
+  title: string;
+  url: string;
+  publishedAt: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  favorites: number | null;
+  shares: number | null;
+  collectedAt: string;
+  active: boolean;
+}
+
+function mapEpisode(row: Row): PublishEpisode {
+  return {
+    id: asString(row.id),
+    episode: asNumber(row.episode),
+    name: asString(row.name),
+    dir: asString(row.dir),
+    schedule: row.schedule == null ? null : asString(row.schedule),
+    createdAt: asString(row.created_at),
+    libraryItemId: asNumber(row.library_item_id),
+  };
+}
+
+function mapTask(row: Row): PublishTask {
+  return {
+    episodeId: asString(row.episode_id),
+    platform: asString(row.platform),
+    state: asString(row.state, "pending"),
+    detail: asString(row.detail),
+    url: row.url == null ? null : asString(row.url),
+    tabId: asNumber(row.tab_id),
+    updatedAt: asString(row.updated_at),
+    publishedAt: row.published_at == null ? null : asString(row.published_at),
+    publishedTitle:
+      row.published_title == null ? null : asString(row.published_title),
+  };
+}
+
+function mapMetric(row: Row): PublishMetric {
+  return {
+    day: asString(row.day),
+    episodeId: asString(row.episode_id),
+    platform: asString(row.platform),
+    views: asNumber(row.views),
+    likes: asNumber(row.likes),
+    comments: asNumber(row.comments),
+    favorites: asNumber(row.favorites),
+    shares: asNumber(row.shares),
+    extra: parseJson<Record<string, unknown>>(row.extra, {}),
+    collectedAt: asString(row.collected_at),
+  };
+}
+
+function mapFollower(row: Row): PublishFollower {
+  return {
+    day: asString(row.day),
+    platform: asString(row.platform),
+    total: asNumber(row.total),
+    gain: asNumber(row.gain),
+    loss: asNumber(row.loss),
+    source: asString(row.source),
+    collectedAt: asString(row.collected_at),
+  };
+}
+
+function mapLog(row: Row): PublishLog {
+  return {
+    id: Number(row.id),
+    ts: asString(row.ts),
+    episodeId: asString(row.episode_id),
+    platform: asString(row.platform),
+    action: asString(row.action),
+    result: asString(row.result),
+  };
+}
+
+export class PublishRepository {
+  constructor(private readonly db: DB) {}
+
+  /** Raw handle for the one-off legacy data migrator. */
+  get database(): DB {
+    return this.db;
+  }
+
+  upsertEpisode(input: {
+    id: string;
+    episode?: number | null;
+    name: string;
+    dir: string;
+    schedule?: string | null;
+    libraryItemId?: number | null;
+    createdAt?: string;
+  }): PublishEpisode {
+    this.db
+      .prepare(
+        `INSERT INTO publish_episodes
+          (id, episode, name, dir, schedule, created_at, library_item_id)
+         VALUES (?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET
+           episode=excluded.episode,
+           name=excluded.name,
+           dir=excluded.dir,
+           schedule=excluded.schedule,
+           library_item_id=COALESCE(excluded.library_item_id, publish_episodes.library_item_id)`,
+      )
+      .run(
+        input.id,
+        input.episode ?? null,
+        input.name,
+        input.dir,
+        input.schedule ?? null,
+        input.createdAt ?? nowIso(),
+        input.libraryItemId ?? null,
+      );
+    return this.getEpisode(input.id) as PublishEpisode;
+  }
+
+  episodes(): PublishEpisode[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM publish_episodes ORDER BY created_at DESC")
+        .all() as Row[]
+    ).map(mapEpisode);
+  }
+
+  getEpisode(id: string): PublishEpisode | null {
+    const row = this.db
+      .prepare("SELECT * FROM publish_episodes WHERE id=?")
+      .get(id) as Row | undefined;
+    return row ? mapEpisode(row) : null;
+  }
+
+  episodeByLibraryItem(libraryItemId: number): PublishEpisode | null {
+    const row = this.db
+      .prepare("SELECT * FROM publish_episodes WHERE library_item_id=?")
+      .get(libraryItemId) as Row | undefined;
+    return row ? mapEpisode(row) : null;
+  }
+
+  getTask(episodeId: string, platform: string): PublishTask | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM publish_tasks WHERE episode_id=? AND platform=?",
+      )
+      .get(episodeId, platform) as Row | undefined;
+    return row ? mapTask(row) : null;
+  }
+
+  getTasks(episodeId: string): PublishTask[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_tasks WHERE episode_id=? ORDER BY rowid",
+        )
+        .all(episodeId) as Row[]
+    ).map(mapTask);
+  }
+
+  listTasks(options: { episodeId?: string; state?: string; limit?: number } = {}): PublishTask[] {
+    const params: Array<string | number> = [];
+    const where: string[] = [];
+    if (options.episodeId) {
+      where.push("episode_id=?");
+      params.push(options.episodeId);
+    }
+    if (options.state) {
+      where.push("state=?");
+      params.push(options.state);
+    }
+    params.push(Math.min(Math.max(options.limit ?? 200, 1), 1000));
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM publish_tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+           ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(...params) as Row[]
+    ).map(mapTask);
+  }
+
+  setTask(
+    episodeId: string,
+    platform: string,
+    state: string,
+    detail = "",
+    extra: {
+      url?: string | null;
+      tabId?: number | null;
+      publishedAt?: string | null;
+      publishedTitle?: string | null;
+    } = {},
+  ): boolean {
+    const old = this.getTask(episodeId, platform);
+    this.db
+      .prepare(
+        `INSERT INTO publish_tasks
+          (episode_id, platform, state, detail, url, tab_id, updated_at, published_at, published_title)
+         VALUES (?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(episode_id, platform) DO UPDATE SET
+           state=excluded.state,
+           detail=excluded.detail,
+           url=COALESCE(excluded.url, publish_tasks.url),
+           tab_id=COALESCE(excluded.tab_id, publish_tasks.tab_id),
+           updated_at=excluded.updated_at,
+           published_at=COALESCE(excluded.published_at, publish_tasks.published_at),
+           published_title=COALESCE(excluded.published_title, publish_tasks.published_title)`,
+      )
+      .run(
+        episodeId,
+        platform,
+        state,
+        detail,
+        extra.url ?? null,
+        extra.tabId ?? null,
+        nowIso(),
+        extra.publishedAt ?? null,
+        extra.publishedTitle ?? null,
+      );
+    return !old || old.state !== state || old.detail !== detail;
+  }
+
+  metricsOn(episodeId: string, day: string): PublishMetric[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_metrics WHERE episode_id=? AND day=? ORDER BY platform",
+        )
+        .all(episodeId, day) as Row[]
+    ).map(mapMetric);
+  }
+
+  prevMetric(
+    episodeId: string,
+    platform: string,
+    day: string,
+  ): PublishMetric | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM publish_metrics
+          WHERE episode_id=? AND platform=? AND day<?
+          ORDER BY day DESC LIMIT 1`,
+      )
+      .get(episodeId, platform, day) as Row | undefined;
+    return row ? mapMetric(row) : null;
+  }
+
+  metricsForEpisode(episodeId: string, limit = 200): PublishMetric[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_metrics WHERE episode_id=? ORDER BY day DESC, platform LIMIT ?",
+        )
+        .all(episodeId, limit) as Row[]
+    ).map(mapMetric);
+  }
+
+  allMetrics(limit = 5000): PublishMetric[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_metrics ORDER BY day DESC, episode_id, platform LIMIT ?",
+        )
+        .all(limit) as Row[]
+    ).map(mapMetric);
+  }
+
+  saveMetric(
+    day: string,
+    episodeId: string,
+    platform: string,
+    metrics: {
+      views?: number | null;
+      likes?: number | null;
+      comments?: number | null;
+      favorites?: number | null;
+      shares?: number | null;
+      extra?: Record<string, unknown>;
+    },
+  ): void {
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO publish_samples
+          (ts, episode_id, platform, views, likes, comments, favorites, shares)
+         VALUES (?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        now.slice(0, 16),
+        episodeId,
+        platform,
+        metrics.views ?? null,
+        metrics.likes ?? null,
+        metrics.comments ?? null,
+        metrics.favorites ?? null,
+        metrics.shares ?? null,
+      );
+    this.db
+      .prepare(
+        `INSERT INTO publish_metrics
+          (day, episode_id, platform, views, likes, comments, favorites, shares, extra, collected_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(day, episode_id, platform) DO UPDATE SET
+           views=excluded.views, likes=excluded.likes, comments=excluded.comments,
+           favorites=excluded.favorites, shares=excluded.shares,
+           extra=excluded.extra, collected_at=excluded.collected_at`,
+      )
+      .run(
+        day,
+        episodeId,
+        platform,
+        metrics.views ?? null,
+        metrics.likes ?? null,
+        metrics.comments ?? null,
+        metrics.favorites ?? null,
+        metrics.shares ?? null,
+        JSON.stringify(metrics.extra ?? {}),
+        now,
+      );
+  }
+
+  saveSnapshot(
+    episodeId: string,
+    project: Record<string, unknown>,
+    overwrite = false,
+  ): void {
+    if (
+      !overwrite &&
+      this.db
+        .prepare("SELECT 1 FROM publish_snapshots WHERE episode_id=?")
+        .get(episodeId)
+    )
+      return;
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO publish_snapshots (episode_id, taken_at, project) VALUES (?,?,?)",
+      )
+      .run(episodeId, nowIso(), JSON.stringify(project));
+  }
+
+  getSnapshot(episodeId: string): PublishSnapshot | null {
+    const row = this.db
+      .prepare("SELECT * FROM publish_snapshots WHERE episode_id=?")
+      .get(episodeId) as Row | undefined;
+    if (!row) return null;
+    return {
+      episodeId: asString(row.episode_id),
+      takenAt: asString(row.taken_at),
+      project: parseJson<Record<string, unknown>>(row.project, {}),
+    };
+  }
+
+  saveFollowers(
+    platform: string,
+    result: {
+      total: number;
+      todayNet?: number | null;
+      history?: Array<{ day: string; total?: number | null; net?: number | null }>;
+    },
+  ): number {
+    const day = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Shanghai",
+    }).format(new Date());
+    const upsert = this.db.prepare(
+      `INSERT INTO publish_followers
+        (day, platform, total, gain, loss, source, collected_at)
+       VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(day, platform) DO UPDATE SET
+         total=excluded.total,
+         gain=COALESCE(excluded.gain, publish_followers.gain),
+         loss=COALESCE(excluded.loss, publish_followers.loss),
+         source=excluded.source,
+         collected_at=excluded.collected_at`,
+    );
+    const now = nowIso();
+    upsert.run(day, platform, result.total, null, null, "live", now);
+    let history = (result.history ?? [])
+      .filter((row) => row.day < day)
+      .sort((a, b) => (a.day < b.day ? 1 : -1));
+    if (history.length && history[0]?.total == null) {
+      let running = result.total - (result.todayNet ?? 0);
+      history = history.map((row) => {
+        const next = { ...row, total: running };
+        running -= row.net ?? 0;
+        return next;
+      });
+    }
+    let saved = 0;
+    for (const row of history) {
+      if (row.total == null) continue;
+      upsert.run(
+        row.day,
+        platform,
+        row.total,
+        row.net ?? null,
+        null,
+        "history",
+        now,
+      );
+      saved++;
+    }
+    return saved;
+  }
+
+  followers(options: { days?: number; platform?: string } = {}): PublishFollower[] {
+    const params: Array<string | number> = [];
+    let sql = "SELECT * FROM publish_followers";
+    if (options.platform) {
+      sql += " WHERE platform=?";
+      params.push(options.platform);
+    }
+    sql += " ORDER BY day DESC, platform LIMIT ?";
+    params.push(Math.min(Math.max(options.days ?? 400, 1), 2000));
+    return (this.db.prepare(sql).all(...params) as Row[])
+      .map(mapFollower)
+      .reverse();
+  }
+
+  siteOrders(limit = 100): PublishSiteOrder[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_site_orders ORDER BY time DESC, id DESC LIMIT ?",
+        )
+        .all(Math.min(Math.max(limit, 1), 500)) as Row[]
+    ).map((row) => ({
+      id: asString(row.id),
+      title: asString(row.title),
+      amount: asNumber(row.amount),
+      status: asString(row.status),
+      time: row.time == null ? null : asString(row.time),
+      kind: row.kind == null ? null : asString(row.kind),
+    }));
+  }
+
+  siteChannels(): PublishSiteChannel[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_site_channels ORDER BY revenue DESC, source",
+        )
+        .all() as Row[]
+    ).map((row) => ({
+      source: asString(row.source),
+      label: asString(row.label),
+      reg: asNumber(row.reg),
+      vip: asNumber(row.vip),
+      orders: asNumber(row.orders),
+      revenue: asNumber(row.revenue),
+      updatedAt: asString(row.updated_at),
+    }));
+  }
+
+  accountVideos(options: { platform?: string; limit?: number } = {}): PublishAccountVideo[] {
+    const params: Array<string | number> = [];
+    let sql = "SELECT * FROM publish_account_videos";
+    if (options.platform) {
+      sql += " WHERE platform=?";
+      params.push(options.platform);
+    }
+    sql += " ORDER BY published_at DESC, collected_at DESC LIMIT ?";
+    params.push(Math.min(Math.max(options.limit ?? 100, 1), 500));
+    return (this.db.prepare(sql).all(...params) as Row[]).map((row) => ({
+      platform: asString(row.platform),
+      id: asString(row.id),
+      title: asString(row.title),
+      url: asString(row.url),
+      publishedAt: row.published_at == null ? null : asString(row.published_at),
+      views: asNumber(row.views),
+      likes: asNumber(row.likes),
+      comments: asNumber(row.comments),
+      favorites: asNumber(row.favorites),
+      shares: asNumber(row.shares),
+      collectedAt: asString(row.collected_at),
+      active: Number(row.active ?? 0) === 1,
+    }));
+  }
+
+  siteDaily(days = 90): PublishSiteDay[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_site_daily ORDER BY day DESC LIMIT ?",
+        )
+        .all(days) as Row[]
+    )
+      .map((row) => ({
+        day: asString(row.day),
+        reg: asNumber(row.reg),
+        vip: asNumber(row.vip),
+        orders: asNumber(row.orders),
+        revenue: asNumber(row.revenue),
+        refund: asNumber(row.refund),
+        paidUsers: asNumber(row.paid_users),
+        visitors: asNumber(row.visitors),
+      }))
+      .reverse();
+  }
+
+  log(
+    episodeId: string,
+    platform: string,
+    action: string,
+    result = "",
+  ): void {
+    this.db
+      .prepare(
+        "INSERT INTO publish_logs (ts, episode_id, platform, action, result) VALUES (?,?,?,?,?)",
+      )
+      .run(
+        nowIso(),
+        episodeId,
+        platform,
+        action,
+        String(result).slice(0, 2000),
+      );
+  }
+
+  recentLogs(episodeId: string, limit = 40): PublishLog[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_logs WHERE episode_id=? ORDER BY id DESC LIMIT ?",
+        )
+        .all(episodeId, limit) as Row[]
+    )
+      .map(mapLog)
+      .reverse();
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db
+      .prepare("SELECT value FROM publish_meta WHERE key=?")
+      .get(key) as { value?: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO publish_meta (key, value) VALUES (?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+      )
+      .run(key, String(value));
+  }
+
+  getSetting<T>(key: string, fallback: T): T {
+    const row = this.db
+      .prepare("SELECT value FROM publish_settings WHERE key=?")
+      .get(key) as { value?: string } | undefined;
+    if (!row?.value) return fallback;
+    return parseJson<T>(row.value, fallback);
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db
+      .prepare(
+        `INSERT INTO publish_settings (key, value) VALUES (?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+      )
+      .run(key, JSON.stringify(value));
+  }
+
+  counts(): Record<string, number> {
+    const tables = [
+      "publish_episodes",
+      "publish_tasks",
+      "publish_metrics",
+      "publish_samples",
+      "publish_followers",
+      "publish_logs",
+      "publish_site_daily",
+      "publish_site_orders",
+      "publish_account_videos",
+    ];
+    const output: Record<string, number> = {};
+    for (const table of tables) {
+      const row = this.db
+        .prepare(`SELECT COUNT(*) AS n FROM ${table}`)
+        .get() as { n?: number } | undefined;
+      output[table.replace(/^publish_/, "")] = Number(row?.n ?? 0);
+    }
+    return output;
+  }
+}

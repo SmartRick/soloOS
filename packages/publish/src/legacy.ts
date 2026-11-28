@@ -1,0 +1,275 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  PublishEpisode,
+  PublishMetric,
+  PublishRepository,
+  PublishTask,
+} from "@maitian/db";
+import type { PublishConfigService } from "./config.js";
+
+const NAMES: Record<string, string> = {
+  bilibili: "B站",
+  xhs: "小红书",
+  douyin: "抖音",
+  channels: "视频号",
+  youtube: "YouTube",
+  x: "X",
+  instagram: "Instagram",
+  threads: "Threads",
+  wechat: "公众号",
+  zsz: "知识站",
+};
+
+const STATE_CN: Record<string, string> = {
+  planned: "计划中",
+  pending: "等待",
+  running: "处理中",
+  filled: "已填写",
+  awaiting_user: "等你点发布",
+  scheduled: "已定时",
+  published: "已发布",
+  failed: "异常",
+  not_logged_in: "未登录",
+  stopped: "已停止",
+  skipped: "已跳过",
+};
+
+const MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+};
+
+export interface LegacyPublishTask {
+  platform: string;
+  name: string;
+  state: string;
+  stateCn: string;
+  detail: string;
+  url: string;
+  updatedAt: string;
+  m: {
+    day: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+    extra: Record<string, unknown>;
+  } | null;
+  publishedAt: string;
+  publishedTitle: string;
+}
+
+export interface LegacyPublishEpisode {
+  id: string;
+  episode: number | null;
+  name: string;
+  short: string;
+  nick: string;
+  schedule: string | null;
+  publishAt: string;
+  createdAt: string;
+  dir: string;
+  covers: string[];
+  coverVer: string;
+  durationSec: number;
+  tasks: LegacyPublishTask[];
+  views: number;
+  inter: number;
+}
+
+function shortName(name: string): string {
+  return name.split(/[｜|]/)[0]?.trim() ?? name;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function readProject(dir: string): Record<string, unknown> | null {
+  try {
+    return asRecord(
+      JSON.parse(fs.readFileSync(path.join(dir, "publish.json"), "utf8")),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function parseTime(raw: unknown): number {
+  if (raw == null || raw === "") return NaN;
+  const value = String(raw);
+  const normalized = value.replace(" ", "T");
+  if (/[zZ]$|[+-]\d\d:?\d\d$/.test(normalized))
+    return Date.parse(normalized);
+  return Date.parse(
+    normalized + (normalized.length === 16 ? ":00+08:00" : "+08:00"),
+  );
+}
+
+function latestMetrics(metrics: PublishMetric[]): Map<string, PublishMetric> {
+  const map = new Map<string, PublishMetric>();
+  for (const metric of metrics) {
+    if (!map.has(metric.platform)) map.set(metric.platform, metric);
+  }
+  return map;
+}
+
+export class PublishLegacyService {
+  constructor(
+    private readonly repo: PublishRepository,
+    private readonly config: PublishConfigService,
+  ) {}
+
+  overview() {
+    return {
+      episodes: this.repo.episodes().map((episode) => this.view(episode)),
+      now: new Date().toISOString(),
+    };
+  }
+
+  episode(id: string) {
+    const episode = this.repo.getEpisode(id);
+    if (!episode) return null;
+    const view = this.view(episode);
+    const snapshot = this.repo.getSnapshot(id);
+    return {
+      ...view,
+      logs: this.repo.recentLogs(id, 200),
+      metrics: this.repo.metricsForEpisode(id, 2000),
+      snapshotAt: snapshot?.takenAt ?? null,
+      files: this.files(episode),
+    };
+  }
+
+  cover(
+    episodeId: string,
+    key: string,
+  ): { file: string; mime: string } | null {
+    const episode = this.repo.getEpisode(episodeId);
+    if (!episode) return null;
+    const dir = this.dirOf(episode);
+    const project = readProject(dir);
+    const covers = asRecord(project?.covers);
+    const relative = String(covers[key] ?? covers["4x3"] ?? covers["3x4"] ?? "");
+    if (!relative) return null;
+    const root = path.resolve(dir);
+    const file = path.resolve(root, relative);
+    if (file !== root && !file.startsWith(root + path.sep)) return null;
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+    return {
+      file,
+      mime: MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+    };
+  }
+
+  private view(episode: PublishEpisode): LegacyPublishEpisode {
+    const dir = this.dirOf(episode);
+    const project = readProject(dir);
+    const platforms = asRecord(project?.platforms);
+    const metrics = latestMetrics(this.repo.metricsForEpisode(episode.id, 1000));
+    const tasks = this.repo.getTasks(episode.id);
+    let views = 0;
+    let inter = 0;
+    const legacyTasks: LegacyPublishTask[] = tasks.map((task) => {
+      const metric = metrics.get(task.platform) ?? null;
+      if (metric) {
+        views += metric.views ?? 0;
+        inter +=
+          (metric.likes ?? 0) +
+          (metric.comments ?? 0) +
+          (metric.favorites ?? 0) +
+          (metric.shares ?? 0);
+      }
+      const platform = asRecord(platforms[task.platform]);
+      return {
+        platform: task.platform,
+        name: NAMES[task.platform] ?? task.platform,
+        state: task.state,
+        stateCn: STATE_CN[task.state] ?? task.state,
+        detail: task.detail,
+        url: task.url ?? "",
+        updatedAt: task.updatedAt,
+        m: metric
+          ? {
+              day: metric.day,
+              views: metric.views,
+              likes: metric.likes,
+              comments: metric.comments,
+              favorites: metric.favorites,
+              shares: metric.shares,
+              extra: metric.extra,
+            }
+          : null,
+        publishedAt:
+          task.publishedAt ?? String(platform.published_at ?? ""),
+        publishedTitle:
+          task.publishedTitle ?? String(platform.published_title ?? ""),
+      };
+    });
+
+    const covers = Object.keys(asRecord(project?.covers));
+    let coverMtime = 0;
+    let coverSize = 0;
+    for (const key of covers) {
+      try {
+        const file = path.resolve(dir, String(asRecord(project?.covers)[key]));
+        const stat = fs.statSync(file);
+        coverMtime = Math.max(coverMtime, Math.round(stat.mtimeMs));
+        coverSize += stat.size;
+      } catch {
+        // Missing cover file is allowed; the page will show its placeholder.
+      }
+    }
+    const coverVer = coverMtime
+      ? Math.round(coverMtime / 1000).toString(36) +
+        "-" +
+        coverSize.toString(36)
+      : "";
+
+    const publishedTimes = legacyTasks
+      .map((task) => parseTime(task.publishedAt))
+      .filter((value) => Number.isFinite(value));
+    const publishAt = publishedTimes.length
+      ? new Date(Math.min(...publishedTimes)).toISOString()
+      : "";
+
+    return {
+      id: episode.id,
+      episode: episode.episode,
+      name: episode.name,
+      short: shortName(episode.name),
+      nick: String(project?.nick ?? shortName(episode.name)),
+      schedule: episode.schedule,
+      publishAt,
+      createdAt: episode.createdAt,
+      dir: episode.dir,
+      covers,
+      coverVer,
+      durationSec: Number(project?.durationSec ?? 0) || 0,
+      tasks: legacyTasks,
+      views,
+      inter,
+    };
+  }
+
+  private dirOf(episode: PublishEpisode): string {
+    if (path.isAbsolute(episode.dir)) return episode.dir;
+    const root = this.config.get().rootPath;
+    return root ? path.resolve(root, episode.dir) : path.resolve(episode.dir);
+  }
+
+  private files(episode: PublishEpisode): string[] {
+    const dir = this.dirOf(episode);
+    return ["成片.mp4", "字幕.srt", "发布素材.md", "publish.json", "发布记录.json"].filter(
+      (file) => fs.existsSync(path.join(dir, file)),
+    );
+  }
+}

@@ -26,6 +26,7 @@
     "test": "pnpm -r --if-present test",
     "test:legacy": "node scripts/test-legacy.mjs",
     "db:migrate": "pnpm --filter @maitian/db migrate",
+    "migrate:publish": "pnpm --filter @maitian/server migrate:publish",
     "mcp": "pnpm --filter @maitian/server mcp",
     "eval:agent": "tsx scripts/eval-agent.ts",
     "legacy": "node src/hub.mjs"

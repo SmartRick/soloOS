@@ -1,0 +1,146 @@
+import fs from "node:fs";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { migrateLegacyPublishData } from "@maitian/publish";
+import type { AppContext } from "../context.js";
+import { HttpError, notFound } from "../http.js";
+
+const episodeParams = z.object({ id: z.string().min(1) });
+const coverQuery = z.object({ k: z.string().max(40).default("") });
+const taskParams = z.object({
+  id: z.string().min(1),
+  platform: z.string().min(1),
+});
+const createBody = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  episode: z.number().int().positive().nullable().optional(),
+  name: z.string().trim().min(1).max(200),
+  dir: z.string().trim().max(4000).optional(),
+  schedule: z.string().trim().max(80).nullable().optional(),
+  libraryItemId: z.number().int().positive().nullable().optional(),
+});
+const taskBody = z.object({
+  state: z.string().trim().min(1).max(40),
+  detail: z.string().max(2000).optional(),
+  url: z.string().trim().max(4000).nullable().optional(),
+  tabId: z.number().int().nullable().optional(),
+  publishedAt: z.string().trim().max(80).nullable().optional(),
+  publishedTitle: z.string().trim().max(500).nullable().optional(),
+});
+const settingsBody = z.record(z.string(), z.unknown());
+const migrateBody = z.object({ apply: z.boolean().optional() });
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success)
+    throw new HttpError(400, "invalid request", result.error.issues);
+  return result.data;
+}
+
+export function registerPublishRoutes(
+  app: FastifyInstance,
+  ctx: AppContext,
+): void {
+  app.get("/api/publish/status", async () => ctx.publish.status());
+
+  app.get("/api/publish/overview", async () => ctx.publish.overview());
+
+  app.get("/api/publish/episodes", async () => ({
+    items: ctx.publish.episodes(),
+  }));
+
+  app.get("/api/publish/traffic", async () => ctx.publish.traffic());
+
+  app.get("/api/publish/calendar", async () => ctx.publish.calendar());
+
+  app.get("/api/publish/sales", async () => ctx.publish.sales());
+
+  app.get("/api/publish/episodes/:id/cover", async (request, reply) => {
+    const { id } = parse(episodeParams, request.params);
+    const { k } = parse(coverQuery, request.query);
+    const cover = ctx.publishLegacy.cover(id, k);
+    if (!cover) return reply.status(404).send();
+    return reply.type(cover.mime).send(fs.readFileSync(cover.file));
+  });
+
+  app.get("/api/publish/legacy/overview", async () =>
+    ctx.publishLegacy.overview(),
+  );
+
+  app.get("/api/publish/legacy/episodes/:id", async (request) => {
+    const { id } = parse(episodeParams, request.params);
+    const episode = ctx.publishLegacy.episode(id);
+    if (!episode) notFound(`publish episode not found: ${id}`);
+    return episode;
+  });
+
+  app.get("/api/publish/episodes/:id", async (request) => {
+    const { id } = parse(episodeParams, request.params);
+    const episode = ctx.publish.episode(id);
+    if (!episode) notFound(`publish episode not found: ${id}`);
+    return episode;
+  });
+
+  app.post("/api/publish/episodes", async (request, reply) => {
+    const input = parse(createBody, request.body);
+    if (input.libraryItemId) {
+      const item = ctx.core.library.get(input.libraryItemId);
+      if (!item) notFound(`library item not found: ${input.libraryItemId}`);
+      const existing = ctx.publishRepo.episodeByLibraryItem(item.id);
+      if (existing) {
+        const view = ctx.publish.episode(existing.id);
+        if (view) return reply.status(200).send(view);
+      }
+    }
+    return reply.status(201).send(
+      ctx.publish.createEpisode({
+        id: input.id,
+        episode: input.episode,
+        name: input.name,
+        dir: input.dir,
+        schedule: input.schedule,
+        libraryItemId: input.libraryItemId,
+      }),
+    );
+  });
+
+  app.patch(
+    "/api/publish/episodes/:id/tasks/:platform",
+    async (request) => {
+      const { id, platform } = parse(taskParams, request.params);
+      if (!ctx.publishRepo.getEpisode(id))
+        notFound(`publish episode not found: ${id}`);
+      const body = parse(taskBody, request.body);
+      const task = ctx.publish.setTask(id, platform, body.state, body.detail, {
+        url: body.url,
+        tabId: body.tabId,
+        publishedAt: body.publishedAt,
+        publishedTitle: body.publishedTitle,
+      });
+      if (!task) notFound(`publish task not found: ${id}/${platform}`);
+      return task;
+    },
+  );
+
+  app.get("/api/publish/settings", async () => ({
+    settings: ctx.publishConfig.get(),
+    configured: ctx.publishConfig.isConfigured(),
+    legacyConfigPath: ctx.publishConfig.legacyPath(),
+    legacyDbPath: ctx.publishConfig.legacyDbPath(),
+  }));
+
+  app.put("/api/publish/settings", async (request) => {
+    const patch = parse(settingsBody, request.body);
+    return { settings: ctx.publishConfig.update(patch) };
+  });
+
+  app.post("/api/publish/migrate", async (request) => {
+    const body = parse(migrateBody, request.body ?? {});
+    return migrateLegacyPublishData({
+      sourcePath: ctx.publishConfig.legacyDbPath(),
+      target: ctx.publishRepo,
+      config: ctx.publishConfig,
+      dryRun: body.apply !== true,
+    });
+  });
+}

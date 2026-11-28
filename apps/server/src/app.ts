@@ -22,6 +22,7 @@ import { registerMcpRoute } from "./routes/mcp.js";
 import { registerJobRoutes } from "./routes/jobs.js";
 import { registerAttachmentRoutes } from "./routes/attachments.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
+import { registerPublishRoutes } from "./routes/publish.js";
 
 export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
@@ -63,6 +64,7 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerJobRoutes(app, ctx);
   registerAttachmentRoutes(app, ctx);
   registerScheduleRoutes(app, ctx);
+  registerPublishRoutes(app, ctx);
   registerMcpRoute(app, ctx);
   await registerOperations(app, { demo: ctx.config.demo });
 

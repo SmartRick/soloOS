@@ -14,3 +14,4 @@ export * from "./chat-attachments.js";
 export * from "./schedules.js";
 export * from "./content-analysis.js";
 export * from "./library-proposals.js";
+export * from "./publish.js";
