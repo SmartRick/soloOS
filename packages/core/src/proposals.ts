@@ -221,6 +221,14 @@ export class LibraryProposalService {
         proposal.baseRevision,
         item.revision,
       );
+    if (proposal.patch.folderId != null) {
+      const folder = this.library.getFolder(proposal.patch.folderId);
+      if (!folder || folder.personaId !== personaId)
+        throw new LibraryProposalError(
+          "invalid_patch",
+          "建议引用的文件夹已不存在，请忽略后让 Agent 重新提交",
+        );
+    }
 
     const updated = this.library.update(item.id, proposal.patch, {
       expectedRevision: item.revision,
