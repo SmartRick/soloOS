@@ -50,7 +50,6 @@ export function OperationsArchivePage() {
         <i />
       </div>
       <div className="page">
-        <div className="h1">档案</div>
         {error ? (
           <div className="empty" style={{ height: "60vh" }}>
             出错了：{error}
@@ -60,10 +59,11 @@ export function OperationsArchivePage() {
             加载中…
           </div>
         ) : !episodes.length ? (
-          <p className="lead">还没有登记的期数。</p>
+          <div className="empty" style={{ height: "60vh" }}>
+            还没有登记的期数。
+          </div>
         ) : (
           <>
-            <p className="lead">每一期发了什么、发到哪、数据怎么样。</p>
             <div className="wall">
               {episodes.map((episode) => {
                 const published = episode.tasks.filter(
