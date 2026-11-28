@@ -118,7 +118,7 @@
 
 - 旧页 `/widget` 与新页 `#/widget` 的安装步骤、复制按钮、说明文字和脚本代码一致；仅把脚本里的 `MAITIAN` 地址、`/api/publish/widget` 路径替换为新服务。
 - 小组件数据接口按旧 `widgetData()` 重写：平台顺序、粉丝总量/今日/7 天、最新一期播放、站点近 7 天和销售模式字段一致。
-- 未完成：`Scriptable` 小组件核心 `maitian-core.js` 的取数/渲染仍从 `scripts/widget` 读取，旧服务删除前需要一起迁到新 `/api/publish/widget/code`。
+- 已完成：`Scriptable` 小组件核心 `maitian-core.js` 仍放在 `scripts/widget/`，新 `/api/publish/widget/code` 直接读取并返回，旧服务删除后无需再迁移。
 
 ### 系统与集成首轮对照（2026-11-28）
 

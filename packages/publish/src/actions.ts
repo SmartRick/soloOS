@@ -122,7 +122,7 @@ function siteActive(settings: PublishSettings): boolean {
   );
 }
 
-function canPublish(
+function platformEnabled(
   platform: string,
   settings: PublishSettings,
 ): boolean {
@@ -136,7 +136,17 @@ function canPublish(
     return (settings.batches ?? [])
       .flat()
       .includes("wechat");
-  return !(settings.disabled ?? []).includes(platform);
+  return true;
+}
+
+function canPublish(
+  platform: string,
+  settings: PublishSettings,
+): boolean {
+  return (
+    platformEnabled(platform, settings) &&
+    !(settings.disabled ?? []).includes(platform)
+  );
 }
 
 export interface SyncActionResult {
@@ -205,7 +215,7 @@ export class PublishActions {
     this.repo.saveSnapshot(id, project);
     const settings = this.settings();
     for (const platform of Object.keys(project.platforms || {})) {
-      if (!canPublish(platform, settings)) continue;
+      if (!platformEnabled(platform, settings)) continue;
       const disabled = (settings.disabled ?? []).includes(platform);
       this.repo.setTask(
         id,
@@ -284,7 +294,7 @@ export class PublishActions {
     });
     this.repo.saveSnapshot(id, project);
     for (const platform of Object.keys(project.platforms || {})) {
-      if (!canPublish(platform, settings)) continue;
+      if (!platformEnabled(platform, settings)) continue;
       if (this.repo.getTask(id, platform)) continue;
       const disabled = (settings.disabled ?? []).includes(platform);
       this.repo.setTask(
@@ -492,8 +502,11 @@ export class PublishActions {
         !project.platforms[platform].skip &&
         (!onlyPlatforms || onlyPlatforms.includes(platform)),
     );
-    const disabled = todo.filter((platform) =>
-      (settings.disabled ?? []).includes(platform),
+    const disabled = Object.keys(project.platforms || {}).filter(
+      (platform) =>
+        !project.platforms[platform].skip &&
+        (settings.disabled ?? []).includes(platform) &&
+        (!onlyPlatforms || onlyPlatforms.includes(platform)),
     );
     for (const platform of disabled)
       this.repo.setTask(
@@ -2130,11 +2143,19 @@ export class PublishActions {
       instagram: "https://www.instagram.com/",
       threads: "https://www.threads.com/",
     };
-    const site = this.settings().site;
+    const settings = this.settings();
+    const site = settings.site;
     if (site && site.enabled !== false)
-      pages.zsz = String(site.base ?? "").replace(/\/$/, "") +
+      pages.zsz =
+        String(site.base ?? "").replace(/\/$/, "") +
         String(site.adminPath ?? "/admin");
-    const urls = (ids.length ? ids : Object.keys(pages))
+    const selected = ids.length
+      ? ids
+      : Object.keys(pages).filter(
+          (platform) =>
+            !(settings.disabled ?? []).includes(platform),
+        );
+    const urls = selected
       .map((id) => pages[id])
       .filter((url): url is string => Boolean(url));
     await this.driver().openForLogin(urls);
