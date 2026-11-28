@@ -60,6 +60,7 @@ it("aborts the underlying model run and persists cancellation with partial text"
     signal: controller.signal,
     onEvent: (event) => events.push(event),
   });
+  await vi.waitFor(() => expect(mock.subscribe).toHaveBeenCalled());
   const notify = mock.subscribe.mock.calls[0]![0];
   notify({
     type: "message_update",

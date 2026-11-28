@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "tsx watch src/dev.ts",
     "start": "node dist/index.js",
+    "mcp": "tsx src/mcp-stdio.ts",
+    "mcp:built": "node dist/mcp-stdio.js",
     "typecheck": "tsc --noEmit",
     "build": "tsup",
     "test": "vitest run"
@@ -19,6 +21,7 @@
     "@maitian/datax": "workspace:*",
     "@maitian/db": "workspace:*",
     "@maitian/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^17.0.0",
     "fastify": "^5.12.8",
     "zod": "^4.6.7"

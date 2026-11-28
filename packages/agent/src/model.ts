@@ -40,7 +40,7 @@ export function resolveAgentModel(config: AgentModelConfig) {
       provider: "maitian-custom",
       baseUrl: config.baseUrl,
       reasoning: false,
-      input: ["text"],
+      input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 128_000,
       maxTokens: 32_000,
@@ -77,14 +77,14 @@ export function resolveAgentModel(config: AgentModelConfig) {
   }
 
   const models = builtinModels();
-  const model =
-    models.getModel(config.provider, config.model) ??
-    models.getModels(config.provider).find((candidate) => candidate.id === config.model) ??
-    models.getModels(config.provider)[0];
-
+  const model = models.getModel(config.provider, config.model);
   if (!model) {
+    const available = models
+      .getModels(config.provider)
+      .map((candidate) => candidate.id)
+      .join(", ");
     throw new AgentNotConfiguredError(
-      `provider ${config.provider} 没有可用模型，请检查 AGENT_MODEL=${config.model}`,
+      `provider ${config.provider} 没有模型 ${config.model}。可用：${available || "（无）"}`,
     );
   }
 
