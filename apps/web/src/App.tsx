@@ -19,6 +19,7 @@ import { OperationsBoardPage } from "./pages/OperationsBoardPage";
 import { OperationsTrafficPage } from "./pages/OperationsTrafficPage";
 import { OperationsConvertPage } from "./pages/OperationsConvertPage";
 import { OperationsSystemPage } from "./pages/OperationsSystemPage";
+import { OperationsWidgetPage } from "./pages/OperationsWidgetPage";
 import { isOperationsPage, pageForPath } from "./navigation";
 import { Button, Empty } from "./components/ui";
 
@@ -40,8 +41,10 @@ function AppInner() {
   const trafficPreview = location.pathname === "/migration/traffic";
   const convertPreview = location.pathname === "/migration/convert";
   const systemPreview = location.pathname === "/migration/system";
+  const widgetPreview = location.pathname === "/migration/widget";
   const nativeBoard = page === "board";
   const nativeSystem = page === "system";
+  const nativeWidget = page === "widget";
   const nativeTraffic = page === "traffic";
   const nativeConvert = page === "convert";
   const shellPage = episodePreviewId
@@ -54,7 +57,9 @@ function AppInner() {
           ? "convert"
           : systemPreview
             ? "system"
-            : page;
+            : widgetPreview
+              ? "widget"
+              : page;
   const nativePublishing = page === "publishing" && !publishingView;
   const nativeOperations =
     Boolean(episodePreviewId) ||
@@ -62,7 +67,9 @@ function AppInner() {
     trafficPreview ||
     convertPreview ||
     systemPreview ||
+    widgetPreview ||
     nativeSystem ||
+    nativeWidget ||
     nativeBoard ||
     nativeTraffic ||
     nativeConvert ||
@@ -101,7 +108,8 @@ function AppInner() {
           boardPreview ||
           trafficPreview ||
           convertPreview ||
-          systemPreview
+          systemPreview ||
+          widgetPreview
         }
         health={health}
         onNewPersona={openNew}
@@ -123,9 +131,10 @@ function AppInner() {
         {nativeTraffic || trafficPreview ? <OperationsTrafficPage /> : null}
         {nativeConvert || convertPreview ? <OperationsConvertPage /> : null}
         {nativeSystem || systemPreview ? <OperationsSystemPage /> : null}
+        {nativeWidget || widgetPreview ? <OperationsWidgetPage /> : null}
         {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
         {page && operationsPage && !nativeOperations ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
-        {!page && !episodePreviewId && !boardPreview && !trafficPreview && !convertPreview && !systemPreview ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
+        {!page && !episodePreviewId && !boardPreview && !trafficPreview && !convertPreview && !systemPreview && !widgetPreview ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
       </AppShell>
 
       {formOpen ? (

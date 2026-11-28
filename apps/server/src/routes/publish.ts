@@ -1,13 +1,20 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { migrateLegacyPublishData } from "@maitian/publish";
+import { REPO_ROOT } from "../config.js";
 import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
 
 const episodeParams = z.object({ id: z.string().min(1) });
 const coverQuery = z.object({ k: z.string().max(40).default("") });
 const shotQuery = z.object({ p: z.string().min(1).max(40) });
+const widgetQuery = z.object({ t: z.string().max(200).optional() });
+const widgetGuideQuery = z.object({
+  base: z.string().url().max(2000).optional(),
+});
 const taskParams = z.object({
   id: z.string().min(1),
   platform: z.string().min(1),
@@ -38,11 +45,86 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+function widgetsEnabled(ctx: AppContext, provided: string | undefined) {
+  const token = ctx.publishConfig.get().web?.widgetToken ?? "";
+  if (!token || !provided) return false;
+  const left = Buffer.from(token);
+  const right = Buffer.from(provided);
+  return (
+    left.length === right.length && crypto.timingSafeEqual(left, right)
+  );
+}
+
+function widgetScript(
+  ctx: AppContext,
+  file: string,
+  base?: string,
+) {
+  const settings = ctx.publishConfig.get();
+  const token = settings.web?.widgetToken ?? "";
+  const origin =
+    base ||
+    (typeof settings.tunnel?.base === "string"
+      ? settings.tunnel.base
+      : "") ||
+    `http://127.0.0.1:${settings.web?.port ?? 8787}`;
+  return fs
+    .readFileSync(
+      path.join(REPO_ROOT, "scripts", "widget", file),
+      "utf8",
+    )
+    .replace("__MAITIAN_URL__", origin)
+    .replace("__WIDGET_TOKEN__", token)
+    .replaceAll("/api/widget", "/api/publish/widget");
+}
+
+function widgetLoader(ctx: AppContext, base?: string) {
+  return widgetScript(ctx, "maitian-loader.js", base);
+}
+
 export function registerPublishRoutes(
   app: FastifyInstance,
   ctx: AppContext,
 ): void {
   app.get("/api/publish/status", async () => ctx.publish.status());
+
+  app.get("/api/publish/widget", async (request, reply) => {
+    const { t } = parse(widgetQuery, request.query);
+    const header = request.headers["x-widget-token"];
+    const provided =
+      t ?? (typeof header === "string" ? header : undefined);
+    if (!widgetsEnabled(ctx, provided))
+      return reply.status(401).send({ error: "小组件口令不对" });
+    return ctx.publishLegacy.widgetData();
+  });
+
+  app.get("/api/publish/widget/code", async (request, reply) => {
+    const { t } = parse(widgetQuery, request.query);
+    const header = request.headers["x-widget-token"];
+    const provided =
+      t ?? (typeof header === "string" ? header : undefined);
+    if (!widgetsEnabled(ctx, provided))
+      return reply.status(401).send();
+    return reply
+      .type("text/javascript; charset=utf-8")
+      .send(widgetScript(ctx, "maitian-core.js"));
+  });
+
+  app.get("/api/publish/legacy/widget", async (request, reply) => {
+    const { base } = parse(widgetGuideQuery, request.query);
+    const token = ctx.publishConfig.get().web?.widgetToken ?? "";
+    if (!token)
+      return {
+        enabled: false,
+        code: "",
+        html: '<meta charset="utf-8">没配 config.web.widgetToken',
+      };
+    return {
+      enabled: true,
+      code: widgetLoader(ctx, base),
+      html: "",
+    };
+  });
 
   app.get("/api/publish/overview", async () => ctx.publish.overview());
 

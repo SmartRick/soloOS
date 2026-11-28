@@ -350,6 +350,12 @@ export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
   files: string[];
 }
 
+export interface LegacyPublishWidgetGuide {
+  enabled: boolean;
+  code: string;
+  html: string;
+}
+
 export interface LegacyPublishSystem {
   health: LegacyPublishBoard["health"];
   episodes: LegacyPublishEpisode[];
@@ -888,6 +894,10 @@ export const api = {
     request<LegacyPublishConvert>("/api/publish/legacy/convert"),
   publishLegacySystem: () =>
     request<LegacyPublishSystem>("/api/publish/legacy/system"),
+  publishLegacyWidget: (base: string) =>
+    request<LegacyPublishWidgetGuide>(
+      `/api/publish/legacy/widget?base=${encodeURIComponent(base)}`,
+    ),
   publishSettings: () =>
     request<{ settings: Record<string, unknown>; configured: boolean }>(
       "/api/publish/settings",

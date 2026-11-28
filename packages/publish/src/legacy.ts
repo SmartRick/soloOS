@@ -259,6 +259,153 @@ export class PublishLegacyService {
     };
   }
 
+  widgetData() {
+    const settings = this.config.get();
+    const order = [
+      "bilibili",
+      "douyin",
+      "xhs",
+      "channels",
+      "youtube",
+      "x",
+      "instagram",
+      "threads",
+    ];
+    const rows = this.repo.followers({ days: 40 });
+    const by: Record<string, typeof rows> = {};
+    for (const row of rows) (by[row.platform] ??= []).push(row);
+    const today = new Date().toLocaleDateString("sv-SE");
+    const ago = (day: string, n: number) => {
+      const date = new Date(`${day}T12:00:00`);
+      date.setDate(date.getDate() - n);
+      return date.toLocaleDateString("sv-SE");
+    };
+    const stat = (platform: string) => {
+      const list = by[platform];
+      if (!list?.length) return null;
+      const last = list[list.length - 1]!;
+      const previous = [...list]
+        .reverse()
+        .find((row) => row.day < last.day);
+      const weekRow =
+        [...list]
+          .reverse()
+          .find((row) => row.day <= ago(last.day, 7)) ??
+        (list[0] !== last ? list[0] : null);
+      return {
+        id: platform,
+        name: this.platformName(platform),
+        total: last.total ?? 0,
+        today:
+          last.day === today && previous
+            ? (last.total ?? 0) - (previous.total ?? 0)
+            : 0,
+        week: weekRow
+          ? (last.total ?? 0) - (weekRow.total ?? 0)
+          : 0,
+        day: last.day,
+      };
+    };
+    const platforms = order
+      .map(stat)
+      .filter((row): row is NonNullable<typeof row> => Boolean(row));
+    const sum = (key: "total" | "today" | "week") =>
+      platforms.reduce((total, row) => total + row[key], 0);
+    const site = settings.site;
+    const siteDay =
+      site?.salesOnly
+        ? (this.repo.siteDaily(400).at(-1)?.day ?? today)
+        : today;
+    const days = site
+      ? this.repo
+          .siteDaily(400)
+          .filter(
+            (day) => day.day >= ago(siteDay, 6) && day.day <= siteDay,
+          )
+      : [];
+    const salesTotal = (key: "orders" | "revenue" | "refund") =>
+      days.length === 7 &&
+      days.every((day) => day[key] != null && Number.isFinite(day[key]))
+        ? days.reduce(
+            (total, day) =>
+              total + Math.round((day[key] as number) * 100),
+            0,
+          ) / 100
+        : null;
+    const revenue = salesTotal("revenue");
+    const refund = salesTotal("refund");
+    const zsz = stat("zsz");
+    const published = this.repo
+      .episodes()
+      .filter(
+        (episode) =>
+          episode.schedule &&
+          Date.parse(episode.schedule) <= Date.now(),
+      )
+      .sort(
+        (a, b) =>
+          Date.parse(b.schedule!) - Date.parse(a.schedule!),
+      )[0];
+    const latest = published ? this.view(published) : null;
+    return {
+      name: settings.name || "麦田",
+      owner: settings.web?.owner || "",
+      avatar: Boolean(settings.web?.avatar),
+      fans: {
+        total: sum("total"),
+        today: sum("today"),
+        week: sum("week"),
+      },
+      platforms,
+      latest: latest
+        ? {
+            title: latest.short,
+            nick: latest.nick,
+            views: latest.views,
+            inter: latest.inter,
+            hours: Math.round(
+              (Date.now() -
+                Date.parse(published!.schedule!)) /
+                36e5,
+            ),
+          }
+        : null,
+      site: site
+        ? site.salesOnly
+          ? {
+              name: site.name,
+              salesOnly: true,
+              dataThrough: days.length ? siteDay : null,
+              orders: salesTotal("orders"),
+              revenue,
+              refund,
+              net:
+                revenue != null && refund != null
+                  ? Math.round((revenue - refund) * 100) / 100
+                  : null,
+            }
+          : {
+              name: site.name,
+              users: zsz?.total ?? null,
+              reg: days.reduce(
+                (total, day) => total + (day.reg ?? 0),
+                0,
+              ),
+              vip: days.reduce(
+                (total, day) => total + (day.vip ?? 0),
+                0,
+              ),
+              revenue: days.reduce(
+                (total, day) => total + (day.revenue ?? 0),
+                0,
+              ),
+            }
+        : null,
+      metricsDay: this.repo.getMeta("metricsDay") ?? "",
+      now: new Date().toISOString(),
+    };
+  }
+
   convert() {
     const settings = this.config.get();
     const site = settings.site;
