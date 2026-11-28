@@ -64,6 +64,12 @@ export class PublishDaemon {
     const settings = this.config.get();
     const now = Date.now();
     const day = new Date().toLocaleDateString("zh-CN");
+    const chinaDay = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
     if (this.every("scanPlans", 30 * MIN)) {
       const planned = this.actions.scanPlans();
       if (planned.length)
@@ -80,7 +86,7 @@ export class PublishDaemon {
       await this.actions
         .syncSales({
           history:
-            this.repo.getMeta("siteHistoryDay") !== day,
+            this.repo.getMeta("siteHistoryDay") !== chinaDay,
         })
         .catch((error) => {
           console.error(

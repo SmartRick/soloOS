@@ -1504,13 +1504,8 @@ export class PublishActions {
       throw new Error("当前不是小鹅通销售站点");
     const owner = randomUUID();
     const until = Date.now() + 120000;
-    const previousUntil = Number(
-      this.repo.getMeta("siteSyncUntil") || 0,
-    );
-    if (previousUntil > Date.now())
+    if (!this.repo.acquireSiteLock(owner, until))
       throw new Error("销售同步正在进行");
-    this.repo.setMeta("siteSyncUntil", String(until));
-    this.repo.setMeta("siteSyncOwner", owner);
     let failure: Error | null = null;
     try {
       const snapshot = await fetchXiaoeSnapshot(
@@ -1518,11 +1513,7 @@ export class PublishActions {
         settings,
         { history },
       );
-      if (
-        this.repo.getMeta("siteSyncOwner") !== owner ||
-        Number(this.repo.getMeta("siteSyncUntil") || 0) <=
-          Date.now()
-      )
+      if (!this.repo.siteLockOwned(owner))
         throw new Error("销售同步租约已过期，请重试");
       const saved = this.settings().site;
       if (

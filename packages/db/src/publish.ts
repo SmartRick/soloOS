@@ -666,6 +666,36 @@ export class PublishRepository {
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapFollower);
   }
 
+  acquireSiteLock(owner: string, until: number): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (Number(this.getMeta("siteSyncUntil") || 0) > Date.now()) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+      this.setMeta("siteSyncUntil", String(until));
+      this.setMeta("siteSyncOwner", owner);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  siteLockOwned(owner: string): boolean {
+    return (
+      this.getMeta("siteSyncOwner") === owner &&
+      Number(this.getMeta("siteSyncUntil") || 0) > Date.now()
+    );
+  }
+
+  releaseSiteLock(owner: string): void {
+    if (this.getMeta("siteSyncOwner") !== owner) return;
+    this.setMeta("siteSyncUntil", "0");
+    this.setMeta("siteSyncOwner", "");
+  }
+
   private assertSiteShop(shopName: string): void {
     const bound = this.getMeta("siteShopName");
     const count = this.db

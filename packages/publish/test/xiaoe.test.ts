@@ -155,5 +155,18 @@ it("stores xiaoe days, live panel and recent orders", () => {
     status: "已支付",
   });
   expect(repo.getMeta("siteShopName")).toBe("测试店铺");
+  expect(repo.acquireSiteLock("owner", Date.now() + 60000)).toBe(
+    true,
+  );
+  expect(repo.acquireSiteLock("other", Date.now() + 60000)).toBe(
+    false,
+  );
+  expect(repo.siteLockOwned("owner")).toBe(true);
+  repo.releaseSiteLock("owner");
+  expect(repo.siteLockOwned("owner")).toBe(false);
+  expect(repo.acquireSiteLock("other", Date.now() + 60000)).toBe(
+    true,
+  );
+  repo.releaseSiteLock("other");
   db.close();
 });
