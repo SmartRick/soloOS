@@ -243,6 +243,45 @@ export interface ReviewSnapshot {
   createdAt: string;
 }
 
+export interface LegacyPublishTask {
+  platform: string;
+  name: string;
+  state: string;
+  stateCn: string;
+  detail: string;
+  url: string;
+  updatedAt: string;
+  m: {
+    day: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+    extra: Record<string, unknown>;
+  } | null;
+  publishedAt: string;
+  publishedTitle: string;
+}
+
+export interface LegacyPublishEpisode {
+  id: string;
+  episode: number | null;
+  name: string;
+  short: string;
+  nick: string;
+  schedule: string | null;
+  publishAt: string;
+  createdAt: string;
+  dir: string;
+  covers: string[];
+  coverVer: string;
+  durationSec: number;
+  tasks: LegacyPublishTask[];
+  views: number;
+  inter: number;
+}
+
 export interface ContentImportResult {
   platform: Platform;
   kind: "post" | "profile";
@@ -520,6 +559,11 @@ export const api = {
       `/api/personas/${encodeURIComponent(personaId)}/library-folders/${id}`,
       { method: "DELETE" },
     ),
+  publishLegacyOverview: () =>
+    request<{ episodes: LegacyPublishEpisode[]; now: string }>(
+      "/api/publish/legacy/overview",
+    ),
+
   jobs: (personaId: string, status?: string) => {
     const search = new URLSearchParams({ personaId });
     if (status) search.set("status", status);
