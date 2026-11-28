@@ -37,37 +37,15 @@ function AppInner() {
   const episodePreviewId = location.pathname.startsWith("/migration/episode/")
     ? decodeURIComponent(location.pathname.slice("/migration/episode/".length))
     : null;
-  const boardPreview = location.pathname === "/migration/board";
-  const trafficPreview = location.pathname === "/migration/traffic";
-  const convertPreview = location.pathname === "/migration/convert";
-  const systemPreview = location.pathname === "/migration/system";
-  const widgetPreview = location.pathname === "/migration/widget";
   const nativeBoard = page === "board";
   const nativeSystem = page === "system";
   const nativeWidget = page === "widget";
   const nativeTraffic = page === "traffic";
   const nativeConvert = page === "convert";
-  const shellPage = episodePreviewId
-    ? "publishing"
-    : boardPreview
-      ? "board"
-      : trafficPreview
-        ? "traffic"
-        : convertPreview
-          ? "convert"
-          : systemPreview
-            ? "system"
-            : widgetPreview
-              ? "widget"
-              : page;
+  const shellPage = episodePreviewId ? "publishing" : page;
   const nativePublishing = page === "publishing" && !publishingView;
   const nativeOperations =
     Boolean(episodePreviewId) ||
-    boardPreview ||
-    trafficPreview ||
-    convertPreview ||
-    systemPreview ||
-    widgetPreview ||
     nativeSystem ||
     nativeWidget ||
     nativeBoard ||
@@ -102,15 +80,7 @@ function AppInner() {
       <AppShell
         page={shellPage ?? "board"}
         fullHeight={shellPage === "agent"}
-        operations={
-          operationsPage ||
-          Boolean(episodePreviewId) ||
-          boardPreview ||
-          trafficPreview ||
-          convertPreview ||
-          systemPreview ||
-          widgetPreview
-        }
+        operations={operationsPage || Boolean(episodePreviewId)}
         health={health}
         onNewPersona={openNew}
         onOpenPersona={openEdit}
@@ -127,14 +97,14 @@ function AppInner() {
         {episodePreviewId ? (
           <OperationsEpisodePage id={episodePreviewId} />
         ) : null}
-        {nativeBoard || boardPreview ? <OperationsBoardPage /> : null}
-        {nativeTraffic || trafficPreview ? <OperationsTrafficPage /> : null}
-        {nativeConvert || convertPreview ? <OperationsConvertPage /> : null}
-        {nativeSystem || systemPreview ? <OperationsSystemPage /> : null}
-        {nativeWidget || widgetPreview ? <OperationsWidgetPage /> : null}
+        {nativeBoard ? <OperationsBoardPage /> : null}
+        {nativeTraffic ? <OperationsTrafficPage /> : null}
+        {nativeConvert ? <OperationsConvertPage /> : null}
+        {nativeSystem ? <OperationsSystemPage /> : null}
+        {nativeWidget ? <OperationsWidgetPage /> : null}
         {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
         {page && operationsPage && !nativeOperations ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
-        {!page && !episodePreviewId && !boardPreview && !trafficPreview && !convertPreview && !systemPreview && !widgetPreview ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
+        {!page && !episodePreviewId ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
       </AppShell>
 
       {formOpen ? (
