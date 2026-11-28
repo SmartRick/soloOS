@@ -69,6 +69,14 @@ function siteActive(
   return Boolean(site && site.enabled !== false);
 }
 
+function siteSales(
+  site: Record<string, unknown> | null | undefined,
+): boolean {
+  return Boolean(
+    site && (site.salesOnly === true || site.provider === "xiaoe"),
+  );
+}
+
 const DAY = 864e5;
 const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -257,7 +265,7 @@ export class PublishLegacyService {
       })),
       platforms: this.platforms(),
       siteOn: siteActive(site),
-      siteSalesOnly: siteActive(site) && Boolean(site?.salesOnly),
+      siteSalesOnly: siteActive(site) && siteSales(site),
       siteName: siteActive(site) ? String(site?.name ?? "") : "",
       accountTraffic,
       accountError,
@@ -320,7 +328,7 @@ export class PublishLegacyService {
     const site = settings.site;
     const activeSite = siteActive(site);
     const siteDay =
-      activeSite && site?.salesOnly
+      activeSite && siteSales(site)
         ? (this.repo.siteDaily(400).at(-1)?.day ?? today)
         : today;
     const days = activeSite
@@ -378,9 +386,9 @@ export class PublishLegacyService {
           }
         : null,
       site: activeSite
-        ? site?.salesOnly
+        ? siteSales(site)
           ? {
-              name: site.name,
+              name: site?.name ?? "",
               salesOnly: true,
               dataThrough: days.length ? siteDay : null,
               orders: salesTotal("orders"),
@@ -417,7 +425,7 @@ export class PublishLegacyService {
     const settings = this.config.get();
     const site = settings.site;
     const siteOn = siteActive(site);
-    const siteSalesOnly = siteOn && Boolean(site?.salesOnly);
+    const siteSalesOnly = siteOn && siteSales(site);
     const days = this.repo.siteDaily(400);
     const sales =
       siteOn && siteSalesOnly
@@ -470,7 +478,7 @@ export class PublishLegacyService {
       (day) => day.day >= cutoff,
     );
     const summary =
-      siteActive(site) && !site?.salesOnly
+      siteActive(site) && !siteSales(site)
         ? {
             reg: recentSiteDays.reduce(
               (total, day) => total + (day.reg ?? 0),
@@ -492,7 +500,7 @@ export class PublishLegacyService {
       actions: [],
       siteOn: siteActive(site),
       siteName: siteActive(site) ? String(site?.name ?? "") : "",
-      siteSalesOnly: siteActive(site) && Boolean(site?.salesOnly),
+      siteSalesOnly: siteActive(site) && siteSales(site),
       siteError: this.repo.getMeta("siteError") ?? "",
       integrations: {
         feishu: {
@@ -502,7 +510,7 @@ export class PublishLegacyService {
         },
         site: {
           enabled: siteActive(site),
-          salesOnly: siteActive(site) && Boolean(site?.salesOnly),
+          salesOnly: siteActive(site) && siteSales(site),
           shopName: String(site?.shopName ?? ""),
           name: String(site?.name ?? ""),
           base: String(site?.base ?? ""),
@@ -583,7 +591,7 @@ export class PublishLegacyService {
     const settings = this.config.get();
     const site = settings.site;
     const siteOn = siteActive(site);
-    const siteSalesOnly = siteOn && Boolean(site?.salesOnly);
+    const siteSalesOnly = siteOn && siteSales(site);
     const days = this.repo.siteDaily(400);
     const sales =
       siteOn && siteSalesOnly
@@ -852,7 +860,7 @@ export class PublishLegacyService {
       siteOn: siteActive(this.config.get().site),
       siteSalesOnly:
         siteActive(this.config.get().site) &&
-        Boolean(this.config.get().site?.salesOnly),
+        siteSales(this.config.get().site),
       siteName: siteActive(this.config.get().site)
         ? String(this.config.get().site?.name ?? "")
         : "",
@@ -883,7 +891,7 @@ export class PublishLegacyService {
         !disabled.has(platform) &&
         (platform !== "wechat" || hasWechat) &&
         (platform !== "zsz" ||
-          (siteActive(site) && !site?.salesOnly)),
+          (siteActive(site) && !siteSales(site))),
     );
   }
 

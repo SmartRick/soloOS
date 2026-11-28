@@ -106,7 +106,11 @@ function canPublish(
   settings: PublishSettings,
 ): boolean {
   if (platform === "zsz")
-    return siteActive(settings) && !settings.site?.salesOnly;
+    return (
+      siteActive(settings) &&
+      !settings.site?.salesOnly &&
+      settings.site?.provider !== "xiaoe"
+    );
   if (platform === "wechat")
     return (settings.batches ?? [])
       .flat()
@@ -1420,14 +1424,22 @@ export class PublishActions {
     let total = 0;
     const lines: string[] = [];
     for (const episode of published) {
-      const result = await this.collectMetrics(episode.id, {
-        notifyReport: false,
-      });
-      collected += result.collected;
-      total += result.total;
-      lines.push(
-        `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】全平台播放 ${result.total}${result.totalDelta ? `（较上次 +${result.totalDelta}）` : ""}\n${result.lines.join("\n")}`,
-      );
+      try {
+        const result = await this.collectMetrics(episode.id, {
+          notifyReport: false,
+        });
+        collected += result.collected;
+        total += result.total;
+        lines.push(
+          `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】全平台播放 ${result.total}${result.totalDelta ? `（较上次 +${result.totalDelta}）` : ""}\n${result.lines.join("\n")}`,
+        );
+      } catch (error) {
+        lines.push(
+          `【${episode.name.split(/[｜|]/)[0]}】采集出错：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
     }
     if (published.length) {
       const settings = this.settings();
@@ -1651,8 +1663,19 @@ export class PublishActions {
     const site = settings.site;
     if (!site || site.enabled === false)
       throw new Error("知识站未启用");
-    if (site.salesOnly || site.provider === "xiaoe")
-      throw new Error("小鹅通销售同步尚未迁移到这个服务");
+    if (site.salesOnly || site.provider === "xiaoe") {
+      const result = await this.syncSales();
+      return {
+        days: result.days,
+        channels: 0,
+        campaigns: 0,
+        campaignsOn: false,
+      };
+    }
+    if (this.repo.getMeta("siteShopName"))
+      throw new Error(
+        "这个数据库已经按小鹅通建库，改为普通站请使用独立数据库",
+      );
     const base = String(site.base ?? "").replace(/\/$/, "");
     const admin = base + String(site.adminPath ?? "/admin");
     const dashboardApi = String(

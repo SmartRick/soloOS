@@ -9,7 +9,7 @@ scratch/
 scripts-*.sh
 MAINTENANCE.md
 demo/
-src/*.local.mjs
+tools/*.local.mjs
 
 .superpowers/
 

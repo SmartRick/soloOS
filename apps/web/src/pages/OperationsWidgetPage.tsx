@@ -120,7 +120,7 @@ export function OperationsWidgetPage() {
         {copied ? "已复制 ✓" : "复制脚本"}
       </button>
       <p style={{ fontSize: 13, color: "#7a7160" }}>
-        以后小组件改样式，手机上会自动用上新版，不用再粘贴。脚本里带着小组件口令，只能读汇总数字（粉丝、播放、站点近 7 天），打不开麦田别的页面。别发给别人；泄露了在 config.json 换一个 widgetToken 即可。
+        以后小组件改样式，手机上会自动用上新版，不用再粘贴。脚本里带着小组件口令，只能读汇总数字（粉丝、播放、站点近 7 天），打不开麦田别的页面。别发给别人；泄露了在「系统设置」里换一个 widgetToken 即可。
       </p>
       <pre className="widget-code" style={PRE_STYLE}>
         {data.code}

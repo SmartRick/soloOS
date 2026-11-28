@@ -20,7 +20,7 @@ description: 麦田工作台的发布流程：把一条剪好的成片，整理�
 
 ```
 ① 看片 → ② 写发布素材 md → ③ 确认封面 → ④ 建发布工程 → ⑤ 生成 publish.json 并校验
-→ ⑥ hub plan 进分发计划 → ⑦ hub run 填写 → ⑧ 你点国内平台的发布 → ⑨ 取链接、回填
+→ ⑥ maitian plan 进分发计划 → ⑦ maitian run 填写 → ⑧ 你点国内平台的发布 → ⑨ 取链接、回填
 ```
 
 ### ① 看片
@@ -126,8 +126,8 @@ ffmpeg -v error -y -i 封面/cover-4x3.png -filter_complex "[0]scale=1920:1080:f
 ### ⑤ 生成 publish.json 并校验
 
 ```bash
-node <麦田>/src/make-publish.mjs "<发布素材.md>" "<工程目录>" --require <账号名>
-node <麦田>/src/validate.mjs "<工程目录>"
+node <麦田>/tools/make-publish.mjs "<发布素材.md>" "<工程目录>" --require <账号名>
+node <麦田>/tools/validate.mjs "<工程目录>"
 ```
 
 有 ❌ 就改 md 再生成，直到「✅ 校验通过」；⚠️ 逐条看一眼。某个平台这期不发，在 `publish.json` 里给它加 `"skip": "原因"`。
@@ -135,7 +135,7 @@ node <麦田>/src/validate.mjs "<工程目录>"
 ### ⑥ 进分发计划
 
 ```bash
-node <麦田>/src/hub.mjs plan "<工程目录>"
+node <麦田>/tools/maitian.mjs plan "<工程目录>"
 ```
 
 麦田大屏上会出现这一期（「分发计划」），平台都是「计划中」。不手动 plan 也行：守护进程每 30 分钟扫一遍 `rootPath`，定时在未来的工程会自动进计划。
@@ -143,15 +143,15 @@ node <麦田>/src/hub.mjs plan "<工程目录>"
 ### ⑦ 开跑
 
 ```bash
-node <麦田>/src/hub.mjs run "<工程目录>"     # 放后台跑
+node <麦田>/tools/maitian.mjs run "<工程目录>"     # 放后台跑
 ```
 
 麦田先查登录、再分批上传（避免一次传太多互相抢带宽）、防重。X、YouTube、Instagram、Threads、自有站点回读一致后自动提交；B站、抖音、小红书、视频号**填好就停**，飞书通知你去点。
 
 - **登录**：开跑前先查一遍要跑的平台，没登录的立刻飞书提醒，其他平台照跑；你扫完码 20 分钟内麦田自动补跑。守护进程在发布前一晚 20 点后也会查一遍。
-- **自动提交卡住时**（页面已经填好，但麦田没点）：`hub submit <id> <instagram|threads|youtube|x>` 单独提交一次。它会先查重，要求专用 Chrome 里恰好有一个填好的发帖页，然后存档截图、核对、点一次、记状态。不要自己另写脚本去点，避免发重。
+- **自动提交卡住时**（页面已经填好，但麦田没点）：`node <麦田>/tools/maitian.mjs submit <id> <instagram|threads|youtube|x>` 单独提交一次。它会先查重，要求专用 Chrome 里恰好有一个填好的发帖页，然后存档截图、核对、点一次、记状态。不要自己另写脚本去点，避免发重。
 - **Instagram 查重**：定时中的 Reels 不在主页列表里，麦田会去「定时内容」页（`instagram.com/scheduled_content/`）翻到定时那一周核对。
-- **自有站点没有定时**：建课转码完就上线。想让会员抢先看就加 `--now`（`hub run <目录> --only zsz --now`），否则麦田会推迟到定时前 30 分钟再建课。
+- **自有站点没有定时**：建课转码完就上线。想让会员抢先看就加 `--now`（`node <麦田>/tools/maitian.mjs run <目录> --only zsz --now`），否则麦田会推迟到定时前 30 分钟再建课。
 
 ### ⑧ 你点发布（国内四家）
 
@@ -159,7 +159,7 @@ node <麦田>/src/hub.mjs run "<工程目录>"     # 放后台跑
 
 ### ⑨ 取链接、回填
 
-到点后守护进程自动取链接，写回 `发布记录.json` 和发布素材 md 的「已发布」行。手动：`hub sync <id>`。平台认不出（比如标题改过）就 `hub mark <id> <平台> published --url <链接>`。
+到点后守护进程自动取链接，写回 `发布记录.json` 和发布素材 md 的「已发布」行。手动：`node <麦田>/tools/maitian.mjs sync <id>`。平台认不出（比如标题改过）就 `node <麦田>/tools/maitian.mjs mark <id> <平台> published --url <链接>`。
 
 ## 安全红线
 

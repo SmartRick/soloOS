@@ -7,22 +7,22 @@
 | 部分 | 在哪 | 负责什么 |
 |---|---|---|
 | 麦田 Skill | 本仓库 `skills/maitian-publish/` | 看片、按平台规则写文案，生成清单 `publish.json` 并校验 |
-| 麦田本体 | 本仓库 `src/` | 调度、任务状态、防重、取链接、每天采数据、飞书通知、网页大屏 |
+| 麦田本体 | 本仓库 `apps/server` + `packages/publish` | 调度、任务状态、防重、取链接、每天采数据、飞书通知、React 网页大屏 |
 | 麦田发布助手 | [mdldm-maitian-publisher](https://github.com/CzzzzzzJ/mdldm-maitian-publisher)（Chrome 插件） | 在用户自己的浏览器里打开各平台上传页，填写并核对 |
 
 ## 接一个新平台：动三个地方
 
 1. **规则**（让 Skill 和校验器知道这个平台的规矩）
    - 发布助手 `lib/bundle.js` 的 `PLATFORMS`：标题 / 正文字数范围、话题上限、能不能放链接；
-   - 本仓库 `src/make-publish.mjs`：从「发布素材.md」里取这个平台的字段、选哪张封面；
+   - 本仓库 `tools/make-publish.mjs`：从「发布素材.md」里取这个平台的字段、选哪张封面；
    - `skills/maitian-publish/SKILL.md`：补一节这个平台的写法。
 2. **适配器**（让发布助手知道在这个平台上怎么填）
    - 发布助手 `lib/platforms/<平台>.js`，照着 `xhs.js` / `bilibili.js` 写：`id`、`name`、`url`（上传页）、`ready`（页面准备好的判断）、`fill(ctx)`（传视频、传封面、填文案、回读核对、设定时）、`links`（发布后怎么找回作品链接）；
    - 国内平台**只填写、不点发布**，最后一下留给用户。
 3. **采集**（让本体每天读回数据）
-   - 本仓库 `src/metrics.mjs` 的 `collectors`：给定作品链接，读回播放、点赞、评论、收藏、转发；
-   - `src/followers.mjs`：读粉丝数；
-   - `src/hub.mjs` 的 `ALL_IDS` 和 `LOGIN_PAGES`：登记平台和登录页；`src/db.mjs` 的 `NAMES`：中文名。
+   - 本仓库 `packages/publish/src/metrics.ts` 的采集器：给定作品链接，读回播放、点赞、评论、收藏、转发；
+   - `packages/publish/src/followers.ts`：读粉丝数；
+   - `packages/publish/src/actions.ts` 的平台清单 / `content.ts` 的 logo 变量名 / 登录页表：登记平台；`packages/db/src/publish.ts` 的 `NAMES`：中文名。
 
 先用只填不发的方式在真实页面上跑通（发布助手里有 `tools/try-adapter.mjs`），再提 PR。
 

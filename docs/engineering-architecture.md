@@ -260,12 +260,13 @@ data/
 
 ## 12. 旧链路迁移策略
 
-发布与运营采用「前端 1:1 重写、后端替换、数据迁移、最后删除旧链路」：
+发布与运营采用「前端 1:1 重写、后端替换、数据迁移、删除旧链路」，当前已完成：
 
-- `src/web/board.html`、`pages.html`、`mt.js`、`mt.css`、`tokens.css` 是视觉/行为基线。新页面必须用 React 1:1 还原，不能重新设计，不能改字体、圆角、间距、图表和交互。
-- `src/hub.mjs`、`src/web.mjs`、`src/db.mjs`、`metrics.mjs`、`followers.mjs`、`review.mjs`、`site.mjs`、`sales.mjs`、`feishu.mjs`、`driver.mjs` 等是旧后端，逻辑迁到 `packages/publish` / `apps/server` 后删除。
-- 新体系通过 `episode_id` / `persona_id` 与旧数据对接；旧 `data/hub.db` 迁移到 `publish_*` 表，旧 `config.json` 迁移到 `publish_settings`。
-- 在 React 页面逐页通过同数据、同视口截图对比和后端契约测试前，旧页面和旧数据保留；全部通过后再删除旧 worker、旧配置、旧库和旧后端。
+- 旧 `board.html`、`pages.html`、`mt.js`、`mt.css`、`tokens.css` 是视觉/行为基线，现已复制到 `apps/web/src/styles/legacy/` 和 `apps/web/src/components/`。新页面用 React 1:1 还原，不能重新设计，不能改字体、圆角、间距、图表和交互。
+- 旧 `hub.mjs`、`web.mjs`、`db.mjs`、`metrics.mjs`、`followers.mjs`、`review.mjs`、`site.mjs`、`sales.mjs`、`feishu.mjs`、`driver.mjs` 的逻辑已迁到 `packages/publish` / `apps/server`，旧 `src/` 已删除。
+- 新体系通过 `episode_id` / `persona_id` 与旧数据对接；旧 `data/hub.db` 迁移到 `publish_*` 表，旧 `config.json` 首次启动导入 `publish_settings`。
+- 旧 worker、旧配置、旧库读取入口和旧后端已删除；`tools/maitian.mjs` 承接原 CLI 的常用命令。
+- 完整规范见 [operations-migration.md](operations-migration.md)。
 - 完整规范见 [operations-migration.md](operations-migration.md)。
 
 ## 13. 测试

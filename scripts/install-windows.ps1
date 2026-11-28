@@ -82,7 +82,17 @@ elseif (Test-Path $SkillDir) {
   Write-Host '  已链接到 ~/.claude/skills/maitian-publish（Claude Code 里说「整理发布」就会用上）'
 } else { Write-Host "  没找到 ~/.claude/skills；用 Claude Code 的话，把 $Hub\skills\maitian-publish 放进 ~/.claude/skills" }
 
-# ---------- 7. 安装向导 ----------
-Say '安装向导'
+# ---------- 7. 安装依赖并构建 ----------
+Say '安装依赖并构建'
 Set-Location $Hub
-node src/init.mjs
+if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+  throw '未找到 pnpm。先运行 corepack enable，再运行 corepack prepare pnpm@10 --activate。'
+}
+pnpm install
+if ($LASTEXITCODE -ne 0) { throw 'pnpm install 失败' }
+pnpm build
+if ($LASTEXITCODE -ne 0) { throw 'pnpm build 失败' }
+
+Say '启动'
+Write-Host "  cd $Hub; pnpm start"
+Write-Host '  打开 http://127.0.0.1:8790/ 完成设置；之后双击 4-start.bat。'

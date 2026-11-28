@@ -27,10 +27,10 @@
 `doctor` 要把每个平台的登录态和上传页都过一遍，平台越多越久。只查几家就加 `--only`：
 
 ```bash
-node src/hub.mjs doctor --only douyin,channels
+node tools/maitian.mjs doctor --only douyin,channels
 ```
 
-加 `--quiet` 就不发飞书通知。见 [README](../README.md) 的「命令」一节。
+见 [README](../README.md) 的「命令」一节。
 
 ## 抖音提示「检测到高危插件」，页面暂停了？
 

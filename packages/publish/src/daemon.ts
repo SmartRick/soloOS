@@ -73,7 +73,8 @@ export class PublishDaemon {
         );
     }
     if (
-      settings.site?.salesOnly &&
+      (settings.site?.salesOnly ||
+        settings.site?.provider === "xiaoe") &&
       this.every("siteSalesAttempt", 10 * MIN)
     ) {
       await this.actions
@@ -112,7 +113,8 @@ export class PublishDaemon {
       const siteActive = Boolean(
         settings.site &&
           settings.site.enabled !== false &&
-          !settings.site.salesOnly,
+          !settings.site.salesOnly &&
+          settings.site.provider !== "xiaoe",
       );
       const zsz = tasks.find((task) => task.platform === "zsz");
       if (
@@ -274,6 +276,19 @@ export class PublishDaemon {
           error instanceof Error ? error.message : error,
         );
       });
+      if (
+        settings.site &&
+        settings.site.enabled !== false &&
+        !settings.site.salesOnly &&
+        settings.site.provider !== "xiaoe" &&
+        this.every("siteDaily", 24 * 60 * MIN)
+      )
+        await this.actions.syncSite().catch((error) => {
+          console.error(
+            "知识站同步出错：",
+            error instanceof Error ? error.message : error,
+          );
+        });
       try {
         const messages = this.reviews.due((key) => {
           if (this.repo.getMeta(key)) return false;

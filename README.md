@@ -21,7 +21,7 @@
 </p>
 
 > **一句话**：麦田是 Agent 驱动的自媒体发布工作台——你对 AI 说一句「整理发布」，一期视频填好七个平台，数据每天自己回来。
-> **工程化重构（新）**：本仓库现在包含 `apps/` + `packages/` 的 TypeScript 工作台（画像、对标账号、每日情报、内容库稿件与版本、DataXAPI 原生调用与存档、pi-agent + assistant-ui）。旧 `src/` 发布链路保留运行，见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+> **工程化重构（新）**：本仓库现在包含 `apps/` + `packages/` 的 TypeScript 工作台（画像、对标账号、每日情报、内容库稿件与版本、DataXAPI 原生调用与存档、pi-agent + assistant-ui）。旧 `src/` 发布链路已完整迁到 `packages/publish` + `apps/server` 并删除，见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 > **Agent 能力**：支持链接导入、@ 引用、图片附件和内容库回写；验收标准见 [Agent 验收](docs/agent-evaluation.md)，工具通过 [MCP](docs/mcp.md) 可被其他 Agent 调用。
 > **一行装好**：`bash -c "$(curl -fsSL https://raw.githubusercontent.com/CzzzzzzJ/mdldm-maitian/main/scripts/install.sh)"`（Windows 见[下文](#一行装好)）· 用麦田做出了东西？[来晒案例](SHOWCASE.md)
 
@@ -39,7 +39,7 @@
 <p align="center"><sub>一期视频从写文案到上线（47 秒，各平台发布页为示意，数据是作者第 4 期的真实文案和封面）· <a href="https://github.com/CzzzzzzJ/mdldm-maitian/releases/download/media/maitian-publish.mp4">高清 MP4</a></sub></p>
 
 <p align="center"><img src="docs/screenshots/board.jpg" alt="麦田大屏：最新一期轮播、粉丝、数据分析、各平台卡片（演示数据）" /></p>
-<p align="center"><sub>大屏（演示数据，<code>node src/demo.mjs</code> 就能看到）</sub></p>
+<p align="center"><sub>大屏（演示数据，<code>pnpm dev</code> 就能看到）</sub></p>
 
 | 日历：分发计划 | 单期复盘：同龄对比 | 每期转化漏斗 |
 |---|---|---|
@@ -83,7 +83,7 @@ Windows（社区贡献，感谢 [ajin558](https://github.com/ajin558)；开机�
 powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/CzzzzzzJ/mdldm-maitian/main/scripts/install-windows.ps1 | iex"
 ```
 
-同样下载到 `%USERPROFILE%\maitian\`、接上发布 skill、打开安装向导，安装目录里另有 4 个双击启动器（演示 / 登录 / 体检 / 启动）。需要 Windows 10/11、Node.js ≥ 22.5、Google Chrome；缺 Git / Node 时脚本会用 winget 自动补装。开机自启暂未适配（向导里的 launchd 步骤会自动跳过），可用任务计划程序指向安装目录的 `4-start.bat` 代替。
+同样下载到 `%USERPROFILE%\maitian\`、接上发布 skill、装依赖并构建，安装目录里另有 4 个双击启动器（演示 / 登录 / 体检 / 启动）。需要 Windows 10/11、Node.js ≥ 22.5、pnpm、Google Chrome；缺 Git / Node 时脚本会用 winget 自动补装。开机自启暂未适配，可用任务计划程序指向安装目录的 `4-start.bat` 代替。
 
 <p align="center"><img src="https://github.com/CzzzzzzJ/mdldm-maitian/releases/download/media/maitian-install.gif" width="720" alt="一行安装演示" /></p>
 
@@ -95,20 +95,20 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 
 ```bash
 git clone https://github.com/CzzzzzzJ/mdldm-maitian.git && cd mdldm-maitian
-node src/demo.mjs                       # 先用假数据看看效果：http://localhost:8788/?key=demo
-node src/init.mjs                       # 安装向导：检查环境、生成 config.json、装开机自启；在专用 Chrome 里从应用商店添加麦田发布助手、登录各平台
-node src/hub.mjs doctor                 # 登录完检查各平台登录态和上传页（不上传、不填写）
+pnpm install && pnpm dev                 # 开发模式：API 8790，网页 5173（默认演示数据）
+pnpm build && pnpm start                 # 生产模式：API 直接托管构建后的网页（8790）
+node tools/maitian.mjs doctor            # 登录完检查各平台登录态和上传页（不上传、不填写）
 ```
 
-打开向导最后给出的地址（`http://localhost:8787/?key=<web.key>`），之后浏览器会记住口令。手动安装也可以：`cp config.example.json config.json` 填好后跑 `scripts/install-launchd.sh`。
+打开 `http://127.0.0.1:8790/`（开发模式用 `http://127.0.0.1:5173/`）完成设置。常驻服务用 `scripts/install-launchd.sh`（macOS）或 `4-start.bat` / 任务计划程序（Windows）。
 
 ### 三级上手
 
 | 级别 | 你能得到 | 要装的 | 大概时间 |
 |---|---|---|---|
-| L1 只看数据 | 各平台粉丝、已发作品的播放互动、大屏、飞书日报 | 麦田；专用 Chrome 里登录各平台；已发的期用 `hub adopt` 登记 | 30 分钟 |
+| L1 只看数据 | 各平台粉丝、已发作品的播放互动、大屏、飞书日报 | 麦田；专用 Chrome 里登录各平台；已发的期用 `node tools/maitian.mjs adopt` 登记 | 30 分钟 |
 | L2 分发 | 一期一次填好七个平台，定时，自动取链接 | + [麦田发布助手](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（应用商店装进专用 Chrome）；+ 发布 skill（或手写 `publish.json`） | 再 1 小时 |
-| L3 转化 | 每期带来的注册和收入 | + 你自己的站点按 `src/site.mjs` 的接口接入 | 看站点 |
+| L3 转化 | 每期带来的注册和收入 | + 你自己的站点提供后台统计接口（地址和接口路径在网页「系统 → 知识站」里填） | 看站点 |
 
 ## 它做什么
 
@@ -116,14 +116,14 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
   - X、YouTube、Instagram、自有站点：回读文案和定时一致后自动提交，只点一次。
   - B站、抖音、小红书、视频号：**填好就停**，等你自己点「发布 / 定时发布」，守护进程每 20 分钟提醒。
   - 防重：库里已经到位的平台不再跑；X 定时列表、YouTube Studio、Instagram 主页、站点后台已有同名的不再传。
-- **长势（流量和粉丝）**：每天上午采一次各期在各平台的播放和互动、各平台粉丝数；新一期头三天每 6 小时采一次。「账号作品」能单独查看 B站、抖音、小红书现有作品，不用登记发布工程。点「采集账号流量」或运行 `node src/hub.mjs metrics-accounts`；直连模式会自动启动专用 Chrome，首次需先登录。可在 `config.json` 中设置 `"accountTrafficAuto": true`，随每天的流量日报采集。失败时保留上次成功数据。
+- **长势（流量和粉丝）**：每天上午采一次各期在各平台的播放和互动、各平台粉丝数；新一期头三天每 6 小时采一次。「账号作品」能单独查看 B站、抖音、小红书现有作品，不用登记发布工程。点「采集账号流量」或运行 `node tools/maitian.mjs metrics-accounts`；直连模式会自动启动专用 Chrome，首次需先登录。可在网页「系统 → 自动任务」里打开账号作品自动采集。失败时保留上次成功数据。
   - B站副号可在 `bilibiliAccounts` 配置（例如 `[{ "id": "second", "name": "副号" }]`）。副号需要 `direct` 模式并使用独立的调试端口和 Chrome 登录目录（默认按 ID 分配，亦可显式设置 `chromePort`、`chromeProfile`）。可填 `uid` 防止登错号；首次成功采集后也会校验历史归属。副号不参与发布。
 - **收成（转化，可选）**：接上自有站点后，看注册、会员、订单、收入从哪个渠道、哪一期来。
 - **日历**：上周到未来两周，已发布、已定时、等你点、计划中的期一眼看清。
 - **粮仓（档案）**：每期的封面、文案快照、各平台链接、过程日志。
 - **复盘（数据分析）**：每期发布后第 1/3/7 天自动出复盘卡片：各平台占比、互动率、和上一期同龄对比（第 N 天对第 N 天）、期间涨粉、带来的注册；每周一出周报。网页单期页有同一份复盘表，转化页有每期转化漏斗（播放 → 注册 → 会员 → 收入）。
 - **飞书通知**：开跑、每个平台到位、异常、等你点发布、定时被平台改掉、每日日报、复盘和周报，都是带颜色的卡片。webhook 和「飞书验证码登录」开关可以在网页「系统 → 集成」里编辑、测试，保存即生效。
-- **平台管理**：网页「系统 → 平台」列出每个平台的登录状态（体检结果），掉线了点「去登录」只打开这一家的后台，在跑麦田的那台 Mac 上用专用 Chrome 扫码；「全部检查」就是一次体检。不用的平台可以停用（不体检、不发布、不采粉丝），会写进 `config.json` 的 `disabled`。同一个平台登多个账号、在网页里嵌扫码做不到：登录态在专用 Chrome 的 profile 里，一个平台只有一份。
+- **平台管理**：网页「系统 → 平台」列出每个平台的登录状态（体检结果），掉线了点「去登录」只打开这一家的后台，在跑麦田的那台 Mac 上用专用 Chrome 扫码；「全部检查」就是一次体检。不用的平台可以停用（不体检、不发布、不采粉丝），在网页「系统 → 平台」里改。同一个平台登多个账号、在网页里嵌扫码做不到：登录态在专用 Chrome 的 profile 里，一个平台只有一份。
 
 ## 各平台的坑（实战总结）
 
@@ -139,19 +139,19 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 <summary><b>架构</b></summary>
 
 ```
-            ┌────────────── Mac（常开）──────────────┐
-NAS 发布工程 │  hub.mjs 守护进程 ──── 专用 Chrome（CDP 9333）── 各平台创作者后台
-publish.json ─▶│     │  ▲                 ▲                       │
-成片/封面     │     │  │ 平台适配器（麦田发布助手 lib/）       │
-            │     ▼  │                                          │
-            │  SQLite（data/hub.db） ── web.mjs（麦田网页 :8787）── 手机/电脑（可选 Cloudflare 隧道）
-            │     │                                              │
-            │     └── feishu.mjs ──▶ 飞书群机器人（卡片通知）       │
-            └───────────────────────────────────────────────┘
+            ┌────────────── 常开电脑（Mac / Windows）──────────────┐
+NAS 发布工程 │  apps/server + 发布守护进程 ── 专用 Chrome（CDP 9333）── 各平台创作者后台
+publish.json ─▶│     │  ▲                 ▲                              │
+成片/封面     │     │  │ 平台适配器（麦田发布助手 lib/）              │
+            │     ▼  │                                                │
+            │  SQLite（data/maitian.db） ── React 网页（:8790）── 手机/电脑（可选 Cloudflare 隧道）
+            │     │                                                    │
+            │     └── packages/publish/feishu ──▶ 飞书群机器人（卡片通知）│
+            └──────────────────────────────────────────────────────────┘
 ```
 
-- 平台填写逻辑在 [麦田发布助手](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（Chrome 插件）里。插件从应用商店装进麦田的专用 Chrome 后由 Chrome 自动更新，麦田直接加载专用 Chrome 里这份插件的发布引擎（`src/plugin.mjs`），平台改版时插件更新一次，所有人自动生效。`src/chrome-shim.mjs` 在 Node 里模拟插件需要的 `chrome.tabs` / `chrome.debugger`。
-- 发布工程 `publish.json` 由 `src/make-publish.mjs` 从一份 Markdown 发布素材生成，`src/validate.mjs` 校验（字数、禁词、封面比例、成片 faststart 等），字段规则跟着插件走。
+- 平台填写逻辑在 [麦田发布助手](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（Chrome 插件）里。插件从应用商店装进麦田的专用 Chrome 后由 Chrome 自动更新，麦田直接加载专用 Chrome 里这份插件的发布引擎（`packages/publish/src/plugin.ts`），平台改版时插件更新一次，所有人自动生效。`packages/publish/src/chrome-shim.ts` 在 Node 里模拟插件需要的 `chrome.tabs` / `chrome.debugger`。
+- 发布工程 `publish.json` 由 `tools/make-publish.mjs` 从一份 Markdown 发布素材生成，`tools/validate.mjs` 校验（字数、禁词、封面比例、成片 faststart 等），字段规则跟着插件走。
 
 </details>
 
@@ -159,43 +159,45 @@ publish.json ─▶│     │  ▲                 ▲                       �
 <summary><b>命令</b></summary>
 
 ```bash
-node src/hub.mjs login [--only bilibili,channels]   # 打开专用 Chrome 登录页（不带 --only = 全开；网页「系统 → 平台」按平台打开）
-node src/hub.mjs doctor [--only a,b] [--quiet]      # 体检登录态，结果给网页用；--quiet 不发飞书
-node src/hub.mjs plan [工程目录]            # 登记进分发计划（不带目录 = 扫描 rootPath）
-node src/hub.mjs run <工程目录> [--only x,zsz] [--force] [--now]   # 发一期；--now 让站点课程立即上线（默认推迟到定时前 30 分钟）
-node src/hub.mjs status [id] [--logs]
-node src/hub.mjs sync <id> [--only a,b]     # 取链接，写 发布记录.json，回填发布素材 md 的「已发布」行
-node src/hub.mjs mark <id> <平台> <状态> [备注] [--url 链接]   # 手动改状态（平台认不出时用）
-node src/hub.mjs adopt <工程目录>            # 登记一期已经发过的（不上传），按标题取链接
-node src/hub.mjs metrics [id]               # 采发布工程流量并发日报
-node src/hub.mjs metrics-accounts [--skip a,b] # 只读采集已发布的账号作品
-node src/hub.mjs metrics-login bilibili@second # 在专用 Chrome 里打开 B站副号登录页
-node src/hub.mjs followers                  # 采粉丝
-node src/hub.mjs review <id> [天数] [--notify]   # 看某期发布 N 天的复盘（守护进程会在第 1/3/7 天自动发）
-node src/hub.mjs weekly [--notify]          # 上周周报（守护进程每周一自动发）
-node src/hub.mjs board                      # 同步到飞书多维表格（可选）
-node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的就是它）
+pnpm dev                                    # 开发：API 8790 + 网页 5173
+pnpm start                                  # 生产：构建后由 API 直接托管网页（8790）
+node tools/maitian.mjs login [--only bilibili,channels]   # 打开专用 Chrome 登录页
+node tools/maitian.mjs doctor [--only a,b]               # 体检登录态
+node tools/maitian.mjs plan [工程目录]                    # 登记进分发计划（不带目录 = 扫描 rootPath）
+node tools/maitian.mjs run <工程目录> [--only x,zsz] [--force] [--now]
+node tools/maitian.mjs status [id]
+node tools/maitian.mjs sync <id> [--only a,b]            # 取链接，写 发布记录.json，回填「已发布」行
+node tools/maitian.mjs mark <id> <平台> <状态> [备注] [--url 链接]
+node tools/maitian.mjs adopt <工程目录>                    # 登记已发过的期（不上传）
+node tools/maitian.mjs submit <id> <平台>                 # 手动补交 X/YouTube/Instagram/Threads
+node tools/maitian.mjs metrics [id]                      # 采流量
+node tools/maitian.mjs metrics-accounts [--skip a,b]     # 采账号作品流量
+node tools/maitian.mjs metrics-login bilibili@second      # 打开 B站副号登录页
+node tools/maitian.mjs followers                         # 采粉丝
+node tools/maitian.mjs site                              # 同步普通知识站
+node tools/maitian.mjs sales                             # 同步小鹅通销售
 ```
 
 </details>
 
 <details>
-<summary><b>配置要点（config.json）</b></summary>
+<summary><b>配置要点（网页「系统」）</b></summary>
+
+设置保存在 SQLite 的 `publish_settings`，改完即时生效，不用重启。
 
 | 项 | 说明 |
 |---|---|
 | `plugin` | `store`（默认）：用专用 Chrome 里从应用商店装的麦田发布助手 |
-| `rootPath` / `nasUrl` | 发布工程根目录；NAS 掉线或被挂到「…-1」时守护进程会自己卸掉重挂 |
+| `rootPath` / `nasUrl` | 发布工程根目录；NAS 掉线时服务会提示（自动重挂仅在 macOS 生效） |
 | `batches` | 上传批次。一次传太多平台会互相抢带宽导致超时，建议国内两两一批 |
 | `auto` / `manual` | 自动提交 / 等你点发布的平台 |
 | `keepAlive` | 容易掉登录的平台（视频号），定时刷一下保活 |
 | `disabled` | 停用的平台（如 `["instagram"]`）：不体检、不打开登录页、不发布、不采粉丝。网页「系统 → 平台」里也能开关 |
 | `bilibiliAccounts` | 可选的 B 站采集账号配置；这项配置不改变发布账号或发布流程 |
-| `site` | 自有站点，可选，见下 |
-| `board` | 飞书多维表格看板，可选 |
-| `web.key` | 网页口令，所有页面和接口没有口令一律 401 |
+| `site` | 自有站点 / 小鹅通，可选，见下 |
+| `web.key` | 网页口令 |
 
-多账号采集配置示例（可选）：
+多账号采集配置示例（可选，可在网页「系统 → 平台」里编辑）：
 
 ```json
 "bilibiliAccounts": [
@@ -211,22 +213,9 @@ node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的
 <details>
 <summary><b>接入小鹅通销售看板（可选）</b></summary>
 
-在本地 `config.json` 中配置店铺，然后重启麦田。将 `shopName` 填为后台显示的完整店铺名。
+在网页「系统 → 知识站」里把来源选成小鹅通，填店铺地址和 `shopName`（后台显示的完整店铺名），保存后点「同步」。
 
-```json
-{
-  "site": {
-    "provider": "xiaoe",
-    "enabled": true,
-    "name": "小鹅通",
-    "shopName": "你的店铺名称",
-    "base": "https://admin.xiaoe-tech.com",
-    "adminPath": "/t/merchant/index"
-  }
-}
-```
-
-运行 `node src/hub.mjs login --only zsz`，在麦田专用 Chrome 中登录并进入店铺。运行 `node src/hub.mjs board` 首次同步，随后可在大屏和「销售」查看当天、近 7 天、近 30 天的支付、退款、订单及最近 10 笔订单。守护进程每 10 分钟更新一次，按北京时间每日补齐最近 30 个完整自然日。订单仅保存编号、商品、金额、状态和下单时间。销售模式下，小鹅通不参与课程发布。
+运行 `node tools/maitian.mjs login --only zsz`，在麦田专用 Chrome 中登录并进入店铺。在网页「系统 → 知识站」点「同步」，随后可在大屏和「销售」查看当天、近 7 天、近 30 天的支付、退款、订单及最近 10 笔订单。守护进程每 10 分钟更新一次，按北京时间每日补齐最近 30 个完整自然日。订单仅保存编号、商品、金额、状态和下单时间。销售模式下，小鹅通不参与课程发布。
 
 已结束日期的退款来自每日统计。需要当天退款时，可在 `site.refundQuery` 中填写当前店铺后台「退款趋势图」查询的 JSON 请求体（只需请求体，无需请求头或 Cookie）。同步时会自动替换日期，按「退款金额」字段取值。缺少当天报表或数据时，退款和支付净额显示为「–」。每个销售数据库绑定一家店铺，换店时请使用单独的 `MAITIAN_DB` 数据库路径。
 
@@ -238,20 +227,20 @@ node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的
 不配 `config.site` 就整块关掉，网页上不显示站点卡片，「转化」页只说明怎么接。要看转化：
 
 1. 发布 skill 会在 B站、YouTube、X 的链接上带 `utm_campaign=<主题>-<序号>`；你的站点记下访客第一次带来的这个参数，注册和下单时一起存。
-2. 站点提供两个只读接口给麦田（用专用 Chrome 里的管理员登录态去调），字段见 [`src/site.mjs`](src/site.mjs) 顶部注释。
-3. 在 `config.site` 里填站点地址和接口路径。也可以直接在网页「系统 → 集成」里编辑、点「测试连接」，保存即生效（不用重启守护进程）。
+2. 站点提供两个只读接口给麦田（用专用 Chrome 里的管理员登录态去调），字段见 [`packages/publish/src/actions.ts`](packages/publish/src/actions.ts) 的 `syncSite` / `testSite`。
+3. 在网页「系统 → 知识站」里填站点地址和接口路径，点「测试连接」，保存即生效（不用重启守护进程）。
 
-作者用自己的课程站做了示例；你的站结构不同，改 `src/site.mjs` 和转化页即可。
+作者用自己的课程站做了示例；你的站结构不同，在网页里填写对应的后台统计接口即可。
 
 </details>
 
 <details>
 <summary><b>远程访问（可选）</b></summary>
 
-`scripts/install-launchd.sh --tunnel` 会装一个 cloudflared 隧道，地址推到飞书。
+`scripts/install-launchd.sh` 只装麦田服务；需要外网访问时用 cloudflared 把 8790 转发出去。
 
-- **固定域名（推荐）**：域名交给 Cloudflare 后，跑 `cloudflared tunnel login`、`cloudflared tunnel create maitian`、`cloudflared tunnel route dns maitian maitian.你的域名`，在 `config.json` 里加 `"tunnel": { "name": "maitian", "hostname": "maitian.你的域名" }`。地址永远不变，建议再在 Cloudflare Zero Trust 里给它加一层邮箱验证码登录（Access → Self-hosted 应用），然后在 `config.json` 的 `web.access` 填团队域名和应用的 AUD Tag：麦田会验证 Access 签发的登录凭证，手机上输邮箱收验证码就能进，不用再带 `?key=`。
-- **飞书验证码登录（推荐，零配置）**：`config.json` 的 `web` 里加 `"login": "feishu"`。远程打开麦田会先到登录页，点「发送验证码」，6 位码推到飞书群，输入后这台设备记住 30 天；验证码 5 分钟有效、只能用一次、错 5 次作废，60 秒内只能发一次。`?key=` 口令仍可用作备用。飞书 webhook 和这个开关也能在网页「系统 → 集成」里编辑、点「测试发送」，保存即生效。
+- **固定域名（推荐）**：域名交给 Cloudflare 后，跑 `cloudflared tunnel login`、`cloudflared tunnel create maitian`、`cloudflared tunnel route dns maitian maitian.你的域名`，在系统设置里填 `tunnel` 的 `name` / `hostname`。地址永远不变，建议再在 Cloudflare Zero Trust 里给它加一层邮箱验证码登录（Access → Self-hosted 应用），然后在系统设置的 `web.access` 填团队域名和应用的 AUD Tag：麦田会验证 Access 签发的登录凭证，手机上输邮箱收验证码就能进，不用再带 `?key=`。
+- **飞书验证码登录（推荐，零配置）**：系统设置的 `web` 里打开 `"login": "feishu"`。远程打开麦田会先到登录页，点「发送验证码」，6 位码推到飞书群，输入后这台设备记住 30 天；验证码 5 分钟有效、只能用一次、错 5 次作废，60 秒内只能发一次。`?key=` 口令仍可用作备用。飞书 webhook 和这个开关也能在网页「系统 → 集成」里编辑、点「测试发送」，保存即生效。
 - **快速隧道（默认）**：不配 `tunnel` 时用 `https://xxx.trycloudflare.com`，不用账号，但每次重启地址都会变。
 
 </details>
@@ -260,7 +249,7 @@ node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的
 
 iPhone 桌面 / 锁屏常驻显示全平台粉丝、今日涨粉、最新一期播放、站点近 7 天注册和收入，点一下打开麦田。
 
-1. `config.json` 的 `web` 里加 `"widgetToken": "<一串随机字符>"`（只读口令，只能读 `/api/widget` 的汇总数字）；想在小组件上显示头像和署名，再加 `"avatar": "data/avatar.jpg"`、`"owner": "你的名字"`（中号、大号还会显示最新一期封面）
+1. 在系统设置里写入 `web.widgetToken`（只读口令，只能读 `/api/publish/widget` 的汇总数字）；想在小组件上显示头像和署名，再写入 `web.avatar`、`web.owner`（中号、大号还会显示最新一期封面）
 2. 手机上登录麦田后打开 `/widget`，按页面提示装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)、复制脚本（地址和口令已填好）。复制的是一个加载器：每次刷新从麦田的 `/api/widget/code` 拉最新的 `scripts/widget/maitian-widget.js` 来运行，以后改样式手机上自动生效，拉不到就用上次存下的那份
 3. 桌面添加 Scriptable 小组件（小 / 中 / 大），锁屏也可以加（长条 / 圆形 / 单行），Script 选它
 
@@ -268,9 +257,9 @@ iPhone 桌面 / 锁屏常驻显示全平台粉丝、今日涨粉、最新一期�
 
 ## 数据和隐私
 
-- `config.json`、`data/`（数据库、日志）、`chrome-profile/`（各平台登录态）都不进 git。
+- `data/`（数据库、日志）、`chrome-profile/`（各平台登录态）都不进 git。
 - 麦田只读你自己账号的创作者后台数据，不做互动自动化、不碰别人的账号。
-- 安装向导结尾、出错通知（每天最多一次）和没接站点时的「转化」页里，有一个作者知识站和交流群的链接，带 utm 参数，只是让知识站知道访客从麦田来；麦田本身不上报任何数据。不想看到就在 `config.json` 里加 `"learnLinks": false`。
+- 安装向导结尾、出错通知（每天最多一次）和没接站点时的「转化」页里，有一个作者知识站和交流群的链接，带 utm 参数，只是让知识站知道访客从麦田来；麦田本身不上报任何数据。不想看到就在系统设置里关掉 `learnLinks`。
 
 ## 作者
 

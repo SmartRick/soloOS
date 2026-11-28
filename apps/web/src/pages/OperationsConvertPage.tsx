@@ -577,10 +577,10 @@ export function OperationsConvertPage() {
               有课程站、会员站或者自己的产品，就能在这里看到：哪一期、哪个平台带来了注册和付费，每期一条「播放 → 注册 → 会员 → 收入」的漏斗。
             </p>
             <p style={{ margin: 0 }}>
-              接入方法：在 <code>config.json</code> 里配 <code>site</code>
+              接入方法：在网页「系统 → 知识站」里配 <code>site</code>
               ，站点提供两个只读接口，格式见{" "}
-              <code>src/site.mjs</code>{" "}
-              顶部注释；想按期看转化，站点还要记下访客第一次带来的{" "}
+              <code>packages/publish/src/actions.ts</code>{" "}
+              的 syncSite；想按期看转化，站点还要记下访客第一次带来的{" "}
               <code>utm_campaign</code>。
             </p>
             {data.learn ? (

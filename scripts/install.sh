@@ -26,6 +26,12 @@ if [ -e "$L" ] || [ -L "$L" ]; then echo "~/.claude/skills/maitian-publish 已�
 elif [ -d "$HOME/.claude/skills" ]; then ln -s "$DIR/mdldm-maitian/skills/maitian-publish" "$L"; echo "已链接到 ~/.claude/skills/maitian-publish（Claude Code 里说「整理发布」就会用上）"
 else echo "没找到 ~/.claude/skills；用 Claude Code 的话，把 $DIR/mdldm-maitian/skills/maitian-publish 放进 ~/.claude/skills/"; fi
 
-say "安装向导"
-[ -t 0 ] || { echo "安装向导需要在终端里交互：cd $DIR/mdldm-maitian && node src/init.mjs"; exit 0; }
-cd "$DIR/mdldm-maitian" && node src/init.mjs
+say "安装依赖并构建"
+cd "$DIR/mdldm-maitian"
+command -v pnpm >/dev/null || { echo "需要 pnpm：corepack enable && corepack prepare pnpm@10 --activate"; exit 1; }
+pnpm install
+pnpm build
+
+say "启动"
+echo "cd $DIR/mdldm-maitian && pnpm start"
+echo "打开 http://127.0.0.1:8790/ 完成设置；常驻服务用 scripts/install-launchd.sh。"

@@ -1219,9 +1219,9 @@ new → seen → saved(灵感) → selected(选题) → scripting(创作中) →
 生成「创作包」后：
 
 1. 写入 `发布素材.md`（沿用 `maitian-publish` 的格式）；
-2. `node src/make-publish.mjs` 生成 `publish.json`；
-3. `node src/validate.mjs` 校验；
-4. `hub plan` 进分发计划；
+2. `node tools/make-publish.mjs` 生成 `publish.json`；
+3. `node tools/validate.mjs` 校验；
+4. `node tools/maitian.mjs plan` 进分发计划；
 5. 后续走原有插件填表/人工发布/取链接/采集。
 
 **工作台不直接发布**，只把创作包交给现有链路。

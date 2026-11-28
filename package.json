@@ -10,7 +10,7 @@
     "node": ">=22.5"
   },
   "bin": {
-    "maitian": "src/hub.mjs"
+    "maitian": "tools/maitian.mjs"
   },
   "repository": {
     "type": "git",
@@ -24,12 +24,13 @@
     "start": "pnpm --filter @maitian/server start",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --if-present test",
-    "test:legacy": "node scripts/test-legacy.mjs",
+    "make-publish": "node tools/make-publish.mjs",
+    "validate": "node tools/validate.mjs",
+    "maitian": "node tools/maitian.mjs",
     "db:migrate": "pnpm --filter @maitian/db migrate",
     "migrate:publish": "pnpm --filter @maitian/server migrate:publish",
     "mcp": "pnpm --filter @maitian/server mcp",
-    "eval:agent": "tsx scripts/eval-agent.ts",
-    "legacy": "node src/hub.mjs"
+    "eval:agent": "tsx scripts/eval-agent.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

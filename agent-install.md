@@ -98,30 +98,30 @@ cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian"
 cp config.example.json config.json
 ```
 
-`config.json` 的字段向导会逐项问；也可以先留着，等向导生成，不强制。
+可选：把 `config.example.json` 复制为 `config.json`，首次启动会一次性导入设置；也可以完全不建，直接在网页「系统」里填。
 
 ### 5. 把需要用户做的事转交用户
 
 以下步骤需要交互式终端或人工操作，你无法代劳，**务必明确列出并转交用户**，不要自己尝试、不要声称已完成：
 
-1. **运行安装向导**（交互式：检查环境、生成 `config.json`、装开机自启、打开各平台登录页）：
+1. **启动服务并完成网页设置**：
 
    ```bash
-   cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian" && node src/init.mjs
+   cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian" && pnpm install && pnpm build && pnpm start
    ```
 
-   向导最后会给出大屏地址 `http://localhost:8787/?key=<web.key>`，请用户在浏览器打开。
+   请用户在浏览器打开 `http://127.0.0.1:8790/`，在「系统」里填发布工程根目录、飞书 webhook、站点等；服务保持运行。
 
 2. **装麦田发布助手（Chrome 插件）**：请用户在麦田的专用 Chrome 里打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)，点「添加至 Chrome」，之后自动更新。
 
-3. **登录各平台**：请用户在专用 Chrome 里登录要发布的平台账号。
+3. **登录各平台**：请用户在专用 Chrome 里登录要发布的平台账号，或运行 `node tools/maitian.mjs login` 打开登录页。
 
 ### 6. 验证
 
-用户完成向导和登录后，检查各平台登录态（不上传、不填写）：
+用户完成网页设置和登录后，检查各平台登录态（不上传、不填写）：
 
 ```bash
-cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian" && node src/hub.mjs doctor
+cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian" && node tools/maitian.mjs doctor
 ```
 
 全部通过即安装完成。此后用户说「整理发布 / 进入发布」等触发词，发布 skill 即开始工作。
@@ -129,5 +129,5 @@ cd "${MAITIAN_HOME:-$HOME/maitian}/mdldm-maitian" && node src/hub.mjs doctor
 ## 排错
 
 - **Node 版本不够**：装 22.5+ 后重跑第 1 步。
-- **向导在非交互终端卡住**：`node src/init.mjs` 需要终端交互。在没有交互终端的环境里，先 `cp config.example.json config.json` 填好，macOS 再跑 `scripts/install-launchd.sh` 装开机自启，然后请用户手动跑向导。
+- **服务起不来**：先 `pnpm typecheck`，确认 Node 22.5+、pnpm 已安装、8790 端口没被占用；macOS 常驻用 `scripts/install-launchd.sh`。
 - **skill 没被识别**：确认装在了你自己所属 Agent 的 skill 目录、且目录下有 `SKILL.md`；不同 Agent 的 skill 目录不同，别装错。

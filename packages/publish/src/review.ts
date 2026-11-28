@@ -114,7 +114,9 @@ export class PublishReviewService {
   ): PublishReviewResult {
     const settings = this.config.get();
     const site = settings.site;
-    const salesOnly = Boolean(site?.salesOnly);
+    const salesOnly = Boolean(
+      site?.salesOnly || site?.provider === "xiaoe",
+    );
     const platforms = PLATFORMS.filter(
       (platform) => platform !== "zsz" || !salesOnly,
     );
@@ -333,21 +335,25 @@ export class PublishReviewService {
           .join("、")}）`,
       );
     const settings = this.config.get();
+    const salesOnly = Boolean(
+      settings.site?.salesOnly ||
+        settings.site?.provider === "xiaoe",
+    );
     const siteName = String(settings.site?.name ?? "知识站");
-    if (settings.site?.salesOnly && site && site.orders != null)
+    if (salesOnly && site && site.orders != null)
       lines.push(
         `${siteName}同期：订单 ${fmt(site.orders)}｜支付 ¥${money(
           site.revenue,
         )}｜退款 ¥${money(site.refund)}`,
       );
-    else if (!settings.site?.salesOnly && conv)
+    else if (!salesOnly && conv)
       lines.push(
         `转化（按期归因）：注册 ${fmt(conv.reg)}｜会员 ${fmt(
           conv.vip,
         )}｜订单 ${fmt(conv.orders)}｜收入 ¥${fmt(conv.revenue)}`,
       );
     else if (
-      !settings.site?.salesOnly &&
+      !salesOnly &&
       site &&
       site.reg != null
     )
@@ -361,7 +367,10 @@ export class PublishReviewService {
 
   weekly(now = Date.now()): { key: string; text: string } {
     const settings = this.config.get();
-    const salesOnly = Boolean(settings.site?.salesOnly);
+    const salesOnly = Boolean(
+      settings.site?.salesOnly ||
+        settings.site?.provider === "xiaoe",
+    );
     const platforms = PLATFORMS.filter(
       (platform) => platform !== "zsz" || !salesOnly,
     );
