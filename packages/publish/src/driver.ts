@@ -93,8 +93,16 @@ export class PublishDriver {
     fn: (tabId: number) => Promise<T>,
     { wait = 8000 }: { wait?: number } = {},
   ): Promise<T> {
-    if (this.mode === "plugin")
-      return this.bridge.withTab(url, fn, { wait });
+    if (this.mode === "plugin") {
+      const override = Number(
+        process.env.MAITIAN_BRIDGE_WAIT_MS,
+      );
+      const delay =
+        Number.isFinite(override) && override >= 0
+          ? override
+          : wait;
+      return this.bridge.withTab(url, fn, { wait: delay });
+    }
     return this.run(async () => {
       await this.load();
       const tab = await (globalThis as any).chrome.tabs.create({
@@ -131,7 +139,14 @@ export class PublishDriver {
           }`,
         );
       for (let misses = 0, warned = false; ; ) {
-        await sleep(20000);
+        const override = Number(
+          process.env.MAITIAN_BRIDGE_POLL_MS,
+        );
+        await sleep(
+          Number.isFinite(override) && override > 0
+            ? override
+            : 20000,
+        );
         let job: any;
         try {
           job = await this.bridge.panel("job", [], 30000);

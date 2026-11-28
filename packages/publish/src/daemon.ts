@@ -2,6 +2,7 @@ import type { PublishRepository } from "@maitian/db";
 import type { PublishActions } from "./actions.js";
 import type { PublishConfigService } from "./config.js";
 import { notify } from "./feishu.js";
+import { articleAvailable, X_ARTICLE_LEAD_MINUTES } from "./article.js";
 import { PublishReviewService } from "./review.js";
 
 const MIN = 60000;
@@ -163,6 +164,25 @@ export class PublishDaemon {
       const waiting = tasks.filter(
         (task) => task.state === "awaiting_user",
       );
+      const xTask = tasks.find((task) => task.platform === "x");
+      if (
+        xTask?.state === "scheduled" &&
+        schedule &&
+        now >= schedule - X_ARTICLE_LEAD_MINUTES * MIN &&
+        now <= schedule + 20 * MIN &&
+        articleAvailable(settings) &&
+        !this.repo.getMeta(`xart:${episode.id}`)
+      ) {
+        this.repo.setMeta(`xart:${episode.id}`, String(now));
+        await this.actions
+          .startXArticle(episode.id)
+          .catch((error) => {
+            console.error(
+              "X 长文脚本启动出错：",
+              error instanceof Error ? error.message : error,
+            );
+          });
+      }
       if (
         waiting.length &&
         this.every(`remind:${episode.id}`, 20 * MIN)

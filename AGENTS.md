@@ -54,10 +54,10 @@ node tools/maitian.mjs site | sales
 
 - 配置在 SQLite 的 `publish_settings`，由 `PublishConfigService` 读写；首次启动会一次性导入根目录 `config.json`（如果还存在）并记录 `legacyConfigImportedAt`。网页「系统」改的就是这份配置，守护进程不用重启。
 - 发布状态在 `publish_episodes` / `publish_tasks`；流量 `publish_metrics` + `publish_samples`；粉丝 `publish_followers`；站点 `publish_site_*`；截图快照 `publish_snapshots`；日志 `publish_logs`；meta 在 `publish_meta`。数据库默认 `data/maitian.db`，`MAITIAN_DB` 可换。
-- `PublishDriver` 默认 `driver: direct`：用 `chrome-shim` 在 Node 里模拟插件要的 `chrome.tabs` / `chrome.debugger`，再加载专用 Chrome 资料目录里商店版发布助手的 `lib/publish.js`。`driver: plugin` 走 `tools/bridge-server.mjs` 开发桥（`PublishBridge`）。
+- `PublishDriver` 默认 `driver: direct`：用 `chrome-shim` 在 Node 里模拟插件要的 `chrome.tabs` / `chrome.debugger`，再加载专用 Chrome 资料目录里商店版发布助手的 `lib/publish.js`。`driver: plugin` 走 `tools/bridge-server.mjs` 开发桥（`PublishBridge`）。本地调试可设 `MAITIAN_PLUGIN_DIR` 指向插件目录，优先于设置里的 `pluginDir`。
 - `PublishActions`：发布批次、登录检查、20 分钟扫码补跑、取链接、采流量/粉丝/账号作品、体检、保活、站点和小鹅通同步、手动补交。`PublishDaemon` 每 5 分钟跑：扫描新计划、等发布提醒、到点取链接、知识站定时前 30 分钟建课、头 72 小时加密采样、保活、每日流量/粉丝/复盘、晚间登录预检、每日体检、小鹅通 10 分钟同步、普通知识站每日同步。
 - `PublishReviewService`：第 1/3/7 天复盘和周一成周报；守护进程采完流量后按 `review:<id>:<age>` / `weekly:<day>` meta 去重发送。
-- 发布执行前会 `validateProject`（字段字数、禁词、封面、fastfile），再做 X/YouTube/Instagram/Threads/知识站查重。国内四家只填写、不点最终发布。X 的 `article+quote` 长文模式只在作者本地插件环境可用，新服务会明确拒绝，不按普通帖发。
+- 发布执行前会 `validateProject`（字段字数、禁词、封面、fastfile），再做 X/YouTube/Instagram/Threads/知识站查重。国内四家只填写、不点最终发布。X 的 `article+quote` 长文模式需要 `plugin: local` 且本地插件目录有 `tools/x-article-quote.mjs`：`run` 只登记为已定时，守护进程在定时前 25 分钟启动该脚本；环境不满足时明确拒绝，不按普通帖发。
 - 网页路由与旧页：`apps/web/src/pages/Operations*.tsx` 用 `LegacyShadow` + 原 `tokens.css` / `mt.css` 做 1:1；不要为了“更好看”改数值、class 或 DOM 结构。迁移规则和对照记录在 `docs/operations-migration.md`。
 
 ## 改代码时注意

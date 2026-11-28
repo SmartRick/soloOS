@@ -14,6 +14,10 @@ import { publishAccountTargets } from "./accounts.js";
 import { createAccountCollectors } from "./account-collectors.js";
 import { createChecks } from "./checks.js";
 import { PublishDriver, sleep } from "./driver.js";
+import {
+  articleAvailable,
+  startArticleJob,
+} from "./article.js";
 import { validateProject } from "./validate.js";
 import { fetchXiaoeSnapshot } from "./xiaoe.js";
 import { notify } from "./feishu.js";
@@ -67,6 +71,19 @@ const STATE_CN: Record<string, string> = {
   stopped: "已停止",
   skipped: "已跳过",
 };
+
+const LOCKED = [
+  "filled",
+  "awaiting_user",
+  "scheduled",
+  "published",
+];
+
+function dataDir(): string {
+  return path.resolve(
+    process.env.MAITIAN_DATA_DIR ?? path.join(process.cwd(), "data"),
+  );
+}
 
 function dayOf(time: number): string {
   return new Date(time + 8 * 3600e3).toISOString().slice(0, 10);
@@ -159,6 +176,7 @@ export class PublishActions {
   constructor(
     private readonly repo: PublishRepository,
     private readonly config: PublishConfigService,
+    private readonly driverOverride?: PublishDriver,
   ) {}
 
   private settings(): PublishSettings {
@@ -166,7 +184,7 @@ export class PublishActions {
   }
 
   private driver(): PublishDriver {
-    return new PublishDriver(this.settings());
+    return this.driverOverride ?? new PublishDriver(this.settings());
   }
 
   private projectOf(episode: PublishEpisode, data: unknown) {
@@ -521,10 +539,21 @@ export class PublishActions {
     if (
       todo.includes("x") &&
       project.platforms.x?.mode === "article+quote"
-    )
-      throw new Error(
-        "这期 X 是长文模式，只在作者自己的本地插件环境里可用；新服务还没迁 plugin 驱动。把 publish.json 里 X 的 mode 去掉，按普通视频帖发",
-      );
+    ) {
+      if (!articleAvailable(settings))
+        throw new Error(
+          "这期 X 是长文模式，只在作者自己的本地插件环境里可用；把 publish.json 里 X 的 mode 去掉，按普通视频帖发",
+        );
+      todo = todo.filter((platform) => platform !== "x");
+      const xTask = this.repo.getTask(episode.id, "x");
+      if (!xTask || !LOCKED.includes(xTask.state))
+        this.repo.setTask(
+          episode.id,
+          "x",
+          "scheduled",
+          "长文模式：定时前 25 分钟由麦田启动长文脚本（长文 + 视频帖引用长文）",
+        );
+    }
     const locked = todo.filter((platform) =>
       ["filled", "awaiting_user", "scheduled", "published"].includes(
         this.repo.getTask(episode.id, platform)?.state ?? "",
@@ -2126,6 +2155,61 @@ export class PublishActions {
         `✅ ${episode.name}\n知识站已经上线\n${url}`,
       );
     return { state: published ? "published" : "scheduled", url };
+  }
+
+  async startXArticle(episodeId: string): Promise<{
+    started: boolean;
+    reason?: string;
+    logFile?: string;
+  }> {
+    const episode = this.repo.getEpisode(episodeId);
+    if (!episode) throw new Error("没有这一期");
+    const project = readProject(episode.dir);
+    if (!project) return { started: false, reason: "读不到 publish.json" };
+    const x = project.platforms?.x;
+    if (!x || x.mode !== "article+quote")
+      return { started: false, reason: "不是长文模式" };
+    const settings = this.settings();
+    if (!articleAvailable(settings))
+      return { started: false, reason: "本地插件环境不可用" };
+    if (typeof x.article !== "string" || !x.article.trim())
+      return { started: false, reason: "publish.json 缺少 X 长文内容" };
+    const schedule = String(
+      project.schedule ?? episode.schedule ?? "",
+    );
+    if (!schedule)
+      return { started: false, reason: "没有定时时间" };
+    const job = await startArticleJob(
+      settings,
+      {
+        article: x.article,
+        video: path.join(
+          episode.dir,
+          String(project.video ?? "成片.mp4"),
+        ),
+        schedule,
+        hubId: episode.id,
+      },
+      dataDir(),
+    );
+    this.repo.log(
+      episode.id,
+      "x",
+      "article-job",
+      `启动长文脚本，日志 ${job.logFile}`,
+    );
+    await notify(
+      settings,
+      `🕕 ${episode.name}\nX：启动长文脚本，${new Date(
+        Date.parse(schedule),
+      )
+        .toLocaleTimeString("zh-CN", { hour12: false })
+        .slice(0, 5)} 发长文，再发引用长文的视频帖`,
+    );
+    return {
+      started: true,
+      logFile: job.logFile,
+    };
   }
 
   async openLogin(ids: string[]): Promise<void> {

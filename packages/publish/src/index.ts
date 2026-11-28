@@ -1,5 +1,6 @@
 export * from "./accounts.js";
 export * from "./actions.js";
+export * from "./article.js";
 export * from "./config.js";
 export * from "./daemon.js";
 export * from "./driver.js";

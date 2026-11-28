@@ -8,7 +8,7 @@ import { pluginDir } from "./plugin.js";
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function extensionId(settings: PublishSettings): string {
+export function extensionId(settings: PublishSettings): string {
   const configured = settings.extensionId;
   if (typeof configured === "string" && configured) return configured;
   return [...createHash("sha256")
@@ -21,7 +21,7 @@ function extensionId(settings: PublishSettings): string {
     .join("");
 }
 
-function openSidePanel(settings: PublishSettings): void {
+export function openSidePanel(settings: PublishSettings): void {
   const url = `chrome-extension://${extensionId(
     settings,
   )}/sidepanel.html`;

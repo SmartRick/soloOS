@@ -93,9 +93,9 @@
 ### 剩余后端缺口
 
 - 已迁：`driver` 的 direct 与 plugin 两种模式（开发桥）、专用 Chrome/chrome-shim、插件目录解析、`links`/`checkLogin`、`metrics` 采集器、`followers` 采集器、账号作品三平台采集、账号流量锁/历史/身份校验、`sync` 状态回填、粉丝历史补齐、飞书卡片通知与测试、普通知识站同步、小鹅通历史/实时/订单/退款同步。
-- 已迁发布执行：`validate`、发布前查重（X/YouTube/Instagram/Threads/知识站）、批次 `runBatch`、状态映射、截图存档、手动平台停点、自动提交、防重锁、开跑前登录检查、20 分钟扫码补跑、平台级通知、`plan`/`scanPlans`/`adopt`、`submit` 手动补交。
+- 已迁发布执行：`validate`、发布前查重（X/YouTube/Instagram/Threads/知识站）、批次 `runBatch`、状态映射、截图存档、手动平台停点、自动提交、防重锁、开跑前登录检查、20 分钟扫码补跑、平台级通知、`plan`/`scanPlans`/`adopt`、`submit` 手动补交、X 长文模式（本地插件环境定时前 25 分钟启动 `tools/x-article-quote.mjs`；`MAITIAN_PLUGIN_DIR` 可覆盖本地插件目录）。
 - 已迁守护进程：5 分钟循环、30 分钟扫描新计划、等待发布提醒、到点取链接、知识站定时前 30 分钟建课与上线检查、头 72 小时加密采样、平台保活、每日流量/粉丝/账号作品、第 1/3/7 天复盘与周一成周报、晚间登录预检、每日体检、小鹅通 10 分钟同步。
-- 仍差：X 长文模式（`article+quote` 仍只在作者本地插件环境可用，新服务会明确拒绝而不是按普通帖发）；NAS 自动挂载/重连（macOS 专用）；公众号宿主扩展点（`examples/wechat` 随旧运行时移除，尚未迁移）；外部飞书多维表格看板（旧 `config.board`）未迁，原生 React 大屏替代；真实站点与小鹅通数据验收。
+- 仍差：NAS 自动挂载/重连（macOS 专用）；公众号宿主扩展点（`examples/wechat` 随旧运行时移除，尚未迁移）；外部飞书多维表格看板（旧 `config.board`）未迁，原生 React 大屏替代；真实站点与小鹅通数据验收。
 - 页面动作：无占位；取链接/采流量/采粉丝/账号流量/账号登录页/体检/登录/飞书测试/普通站点同步/小鹅通同步/站点测试/发布批次/计划登记/往期登记/手动补交均已接新接口。
 - 真实站点与销售数据验收：当前 demo 只有非销售站点，`vSales` 分支还差真实小鹅通数据对照。
 - 新应用已删除 operations worker、`/api/operations/*` 代理、`OriginalOperationsPage`、旧 iframe、`src/*.mjs`、旧 `tests/*.mjs` 和旧 `config.json` / `data/hub.db` 读取入口；`tools/` 保留 `make-publish`、`validate` 和 `maitian`（HTTP CLI）。

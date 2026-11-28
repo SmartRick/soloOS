@@ -89,11 +89,10 @@ export interface PluginInfo {
 export function pluginInfo(
   settings: PublishSettings,
 ): PluginInfo {
-  const local =
-    settings.pluginDir && usable(settings.pluginDir)
-      ? settings.pluginDir
-      : null;
-  if (settings.plugin === "local")
+  const forced = process.env.MAITIAN_PLUGIN_DIR;
+  const candidate = forced || settings.pluginDir;
+  const local = candidate && usable(candidate) ? candidate : null;
+  if (forced || settings.plugin === "local")
     return local
       ? { source: "local", dir: local, version: versionOf(local) }
       : { source: null };
