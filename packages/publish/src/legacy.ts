@@ -9,6 +9,7 @@ import type {
 } from "@maitian/db";
 import type { PublishConfigService } from "./config.js";
 import { PublishReviewService, type PublishReviewResult } from "./review.js";
+import { buildSalesSummary } from "./sales.js";
 
 const NAMES: Record<string, string> = {
   bilibili: "B站",
@@ -23,12 +24,33 @@ const NAMES: Record<string, string> = {
   zsz: "知识站",
 };
 
+const ACTION_CN: Record<string, string> = {
+  links: "取链接",
+  mark: "标记",
+  "login-expired": "登录过期",
+  upload: "上传",
+  fill: "填写",
+  submit: "提交",
+  verify: "核对",
+  state: "状态",
+  "start-batch": "开跑",
+  plan: "登记计划",
+  "manual-submit": "手动提交",
+  "metrics-error": "采集出错",
+  "screenshot-error": "截图失败",
+  "article-job": "长文",
+  "deferred-run": "自动建课",
+};
+
+const LEARN_URL =
+  "https://www.mdldm.club/ai-course-promotion?utm_source=maitian&utm_medium=app&utm_campaign=maitian-board";
+
 const STATE_CN: Record<string, string> = {
   planned: "计划中",
   pending: "等待",
   running: "处理中",
   filled: "已填写",
-  awaiting_user: "等你点发布",
+  awaiting_user: "待你点发布",
   scheduled: "已定时",
   published: "已发布",
   failed: "异常",
@@ -171,6 +193,147 @@ export class PublishLegacyService {
       episodes: this.repo.episodes().map((episode) => this.view(episode)),
       now: new Date().toISOString(),
     };
+  }
+
+  async board() {
+    const settings = this.config.get();
+    const site = settings.site;
+    const siteOn = Boolean(site);
+    const siteSalesOnly = Boolean(site?.salesOnly);
+    const platforms = this.platforms();
+    const basePlatforms = [
+      "bilibili",
+      "douyin",
+      "xhs",
+      "channels",
+      "youtube",
+      "x",
+      "instagram",
+      "threads",
+      ...(platforms.includes("wechat") ? ["wechat"] : []),
+    ];
+    const days = this.repo.siteDaily(400);
+    const sales =
+      siteOn && siteSalesOnly
+        ? buildSalesSummary({
+            days: days.map((day) => ({
+              day: day.day,
+              orders: day.orders,
+              revenue: day.revenue,
+              refund: day.refund,
+            })),
+            orders: this.repo.siteOrders(100),
+            syncedAt: this.repo.getMeta("siteLiveSyncedAt"),
+            ordersSyncedAt: this.repo.getMeta("siteOrdersSyncedAt"),
+            error: this.repo.getMeta("siteError") ?? "",
+            ordersError: this.repo.getMeta("siteOrdersError") ?? "",
+          })
+        : null;
+    return {
+      name: settings.name,
+      siteOn,
+      siteSalesOnly,
+      siteName: String(site?.name ?? ""),
+      siteLogo: Boolean(site?.logo),
+      learn: settings.learnLinks === false ? "" : LEARN_URL,
+      driver: settings.driver,
+      episodes: this.repo
+        .episodes()
+        .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
+        .map((episode) => this.view(episode)),
+      actions: [],
+      site: {
+        days,
+        channels: siteOn && !siteSalesOnly ? this.repo.siteChannels() : [],
+        campaigns:
+          siteOn && !siteSalesOnly ? this.repo.siteCampaigns() : [],
+        campaignsOn:
+          siteOn && !siteSalesOnly &&
+          this.repo.getMeta("siteCampaigns") === "on",
+        ...(sales ? { sales } : {}),
+      },
+      metrics: this.repo.allMetrics(100000).map((metric) => ({
+        day: metric.day,
+        episode_id: metric.episodeId,
+        platform: metric.platform,
+        views: metric.views,
+        likes: metric.likes,
+        comments: metric.comments,
+        favorites: metric.favorites,
+        shares: metric.shares,
+      })),
+      followers: this.repo.followers({ days: 40 }).map((follower) => ({
+        day: follower.day,
+        platform: follower.platform,
+        total: follower.total,
+        gain: follower.gain,
+        loss: follower.loss,
+        source: follower.source,
+      })),
+      samples: this.repo.allSamples(100000).map((sample) => ({
+        ts: sample.ts,
+        episode_id: sample.episodeId,
+        platform: sample.platform,
+        views: sample.views,
+      })),
+      feed: this.feed(),
+      health: {
+        webOnly: false,
+        nas: Boolean(
+          settings.rootPath && fs.existsSync(settings.rootPath),
+        ),
+        chrome: await this.chromeUp(settings.chromePort),
+        metricsDay: this.repo.getMeta("metricsDay") ?? "",
+        doctorDay: this.repo.getMeta("doctorDay") ?? "",
+        platforms: basePlatforms.map((platform) => ({
+          id: platform,
+          name: NAMES[platform] ?? platform,
+          state: this.repo.getMeta(`login:${platform}`) ?? "",
+          reason: this.repo.getMeta(`loginReason:${platform}`) ?? "",
+          day: this.repo.getMeta(`loginDay:${platform}`) ?? "",
+          disabled: (settings.disabled ?? []).includes(platform),
+        })),
+      },
+      now: new Date().toISOString(),
+    };
+  }
+
+  private feed() {
+    const episodes = new Map(
+      this.repo.episodes().map((episode) => [episode.id, episode]),
+    );
+    return this.repo.recentLogsAll(14).map((log) => {
+      let result = log.result || "";
+      try {
+        const parsed = JSON.parse(result) as Record<string, unknown>;
+        result = String(parsed.status ?? parsed.note ?? "");
+      } catch {
+        // Plain text results are shown as-is.
+      }
+      const episode = episodes.get(log.episodeId);
+      return {
+        ts: log.ts,
+        episode: episode?.episode ?? "",
+        nick: episode ? this.nickOf(episode) : "",
+        platform: log.platform
+          ? (NAMES[log.platform] ?? log.platform)
+          : "",
+        action: ACTION_CN[log.action] ?? log.action,
+        result: STATE_CN[result] ?? String(result).slice(0, 40),
+      };
+    });
+  }
+
+  private async chromeUp(port: number): Promise<boolean> {
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${port || 9333}/json/version`,
+        { signal: AbortSignal.timeout(800) },
+      );
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   episode(id: string) {

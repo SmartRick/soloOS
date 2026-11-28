@@ -13,7 +13,7 @@ afterEach(() => {
   dir = undefined;
 });
 
-it("reconstructs the legacy episode shape and serves project covers", () => {
+it("reconstructs the legacy episode shape and serves project covers", async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "maitian-publish-legacy-"));
   const project = path.join(dir, "ep-1");
   fs.mkdirSync(project, { recursive: true });
@@ -63,6 +63,8 @@ it("reconstructs the legacy episode shape and serves project covers", () => {
     favorites: 12,
     shares: 5,
   });
+  repo.log("ep-1", "", "plan", "演示");
+  repo.saveFollowers("xhs", { total: 5000, todayNet: 32 });
 
   const overview = legacy.overview();
   expect(overview.episodes[0]).toMatchObject({
@@ -106,5 +108,28 @@ it("reconstructs the legacy episode shape and serves project covers", () => {
   });
   expect(detail?.samples).toHaveLength(1);
   expect(detail?.reviews?.[0]).toMatchObject({ age: 1, partial: true });
+  const board = await legacy.board();
+  expect(board.episodes[0]).toMatchObject({ id: "ep-1", views: 1200 });
+  expect(board.metrics[0]).toMatchObject({
+    day: "2026-11-28",
+    episode_id: "ep-1",
+    platform: "xhs",
+    views: 1200,
+  });
+  expect(board.followers[0]).toMatchObject({
+    platform: "xhs",
+    total: 5000,
+  });
+  expect(board.samples[0]).toMatchObject({
+    episode_id: "ep-1",
+    platform: "xhs",
+    views: 1200,
+  });
+  expect(board.feed[0]).toMatchObject({
+    episode: 1,
+    action: "登记计划",
+    result: "演示",
+  });
+  expect(board.site.sales).toBeUndefined();
   db.close();
 });

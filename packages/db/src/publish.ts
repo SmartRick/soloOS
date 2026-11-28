@@ -391,6 +391,14 @@ export class PublishRepository {
     ).map(mapMetric);
   }
 
+  allSamples(limit = 20000): PublishSample[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM publish_samples ORDER BY ts LIMIT ?")
+        .all(Math.min(Math.max(limit, 1), 50000)) as Row[]
+    ).map(mapSample);
+  }
+
   samplesForEpisode(episodeId: string, limit = 5000): PublishSample[] {
     return (
       this.db
@@ -614,18 +622,24 @@ export class PublishRepository {
     return saved;
   }
 
-  followers(options: { days?: number; platform?: string } = {}): PublishFollower[] {
+  followers(
+    options: { days?: number; platform?: string; limit?: number } = {},
+  ): PublishFollower[] {
     const params: Array<string | number> = [];
-    let sql = "SELECT * FROM publish_followers";
+    const where: string[] = [];
     if (options.platform) {
-      sql += " WHERE platform=?";
+      where.push("platform=?");
       params.push(options.platform);
     }
-    sql += " ORDER BY day DESC, platform LIMIT ?";
-    params.push(Math.min(Math.max(options.days ?? 400, 1), 2000));
-    return (this.db.prepare(sql).all(...params) as Row[])
-      .map(mapFollower)
-      .reverse();
+    if (options.days != null) {
+      where.push("day >= date('now','localtime',?)");
+      params.push(`-${Math.min(Math.max(options.days, 1), 3650)} day`);
+    }
+    let sql = "SELECT * FROM publish_followers";
+    if (where.length) sql += ` WHERE ${where.join(" AND ")}`;
+    sql += " ORDER BY day LIMIT ?";
+    params.push(Math.min(Math.max(options.limit ?? 20000, 1), 50000));
+    return (this.db.prepare(sql).all(...params) as Row[]).map(mapFollower);
   }
 
   siteOrders(limit = 100): PublishSiteOrder[] {
@@ -642,6 +656,32 @@ export class PublishRepository {
       status: asString(row.status),
       time: row.time == null ? null : asString(row.time),
       kind: row.kind == null ? null : asString(row.kind),
+    }));
+  }
+
+  siteCampaigns(): Array<{
+    campaign: string;
+    sources: string;
+    reg: number | null;
+    vip: number | null;
+    orders: number | null;
+    revenue: number | null;
+    updatedAt: string;
+  }> {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM publish_site_campaigns ORDER BY reg DESC",
+        )
+        .all() as Row[]
+    ).map((row) => ({
+      campaign: asString(row.campaign),
+      sources: asString(row.sources),
+      reg: asNumber(row.reg),
+      vip: asNumber(row.vip),
+      orders: asNumber(row.orders),
+      revenue: asNumber(row.revenue),
+      updatedAt: asString(row.updated_at),
     }));
   }
 
@@ -726,6 +766,21 @@ export class PublishRepository {
         action,
         String(result).slice(0, 2000),
       );
+  }
+
+  recentLogsAll(limit = 14): PublishLog[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM publish_logs ORDER BY id DESC LIMIT ?")
+        .all(Math.min(Math.max(limit, 1), 500)) as Row[]
+    ).map((row) => ({
+      id: Number(row.id),
+      ts: asString(row.ts),
+      episodeId: asString(row.episode_id),
+      platform: asString(row.platform),
+      action: asString(row.action),
+      result: asString(row.result),
+    }));
   }
 
   recentLogs(episodeId: string, limit = 40): PublishLog[] {

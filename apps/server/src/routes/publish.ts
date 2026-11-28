@@ -76,6 +76,10 @@ export function registerPublishRoutes(
     ctx.publishLegacy.overview(),
   );
 
+  app.get("/api/publish/legacy/board", async () =>
+    ctx.publishLegacy.board(),
+  );
+
   app.get("/api/publish/legacy/episodes/:id", async (request) => {
     const { id } = parse(episodeParams, request.params);
     const episode = ctx.publishLegacy.episode(id);

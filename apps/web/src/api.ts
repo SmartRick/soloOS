@@ -350,6 +350,135 @@ export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
   files: string[];
 }
 
+export interface LegacyPublishBoard {
+  name: string;
+  siteOn: boolean;
+  siteSalesOnly: boolean;
+  siteName: string;
+  siteLogo: boolean;
+  learn: string;
+  driver: string;
+  episodes: LegacyPublishEpisode[];
+  actions: Array<{ type: string; done?: boolean; startedAt?: string }>;
+  site: {
+    days: Array<{
+      day: string;
+      reg: number | null;
+      vip: number | null;
+      orders: number | null;
+      revenue: number | null;
+      refund: number | null;
+      paidUsers: number | null;
+      visitors: number | null;
+    }>;
+    channels: Array<{
+      source: string;
+      label: string;
+      reg: number | null;
+      vip: number | null;
+      orders: number | null;
+      revenue: number | null;
+      updatedAt: string;
+    }>;
+    campaigns: Array<{
+      campaign: string;
+      sources: string;
+      reg: number | null;
+      vip: number | null;
+      orders: number | null;
+      revenue: number | null;
+      updatedAt: string;
+    }>;
+    campaignsOn: boolean;
+    sales?: LegacyPublishSalesSummary;
+  };
+  metrics: Array<{
+    day: string;
+    episode_id: string;
+    platform: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+  }>;
+  followers: Array<{
+    day: string;
+    platform: string;
+    total: number | null;
+    gain: number | null;
+    loss: number | null;
+    source: string;
+  }>;
+  samples: Array<{
+    ts: string;
+    episode_id: string;
+    platform: string;
+    views: number | null;
+  }>;
+  feed: Array<{
+    ts: string;
+    episode: number | "";
+    nick: string;
+    platform: string;
+    action: string;
+    result: string;
+  }>;
+  health: {
+    webOnly: boolean;
+    nas: boolean;
+    chrome: boolean;
+    metricsDay: string;
+    doctorDay: string;
+    platforms: Array<{
+      id: string;
+      name: string;
+      state: string;
+      reason: string;
+      day: string;
+      disabled: boolean;
+    }>;
+  };
+  now: string;
+}
+
+export interface LegacyPublishSalesSummary {
+  today: string;
+  syncedAt: string | null;
+  error: string;
+  periods: {
+    today: LegacyPublishSalesPeriod;
+    week: LegacyPublishSalesPeriod;
+    month: LegacyPublishSalesPeriod;
+  };
+  trend: Array<{
+    day: string;
+    orders: number | null;
+    revenue: number | null;
+    refund: number | null;
+    provisional: boolean;
+  }>;
+  recentOrders: Array<{
+    id: string;
+    title: string;
+    amount: number | null;
+    status: string;
+    time: string | null;
+    kind: string | null;
+  }>;
+  ordersSyncedAt: string | null;
+  ordersError: string;
+}
+
+export interface LegacyPublishSalesPeriod {
+  days: number;
+  complete: boolean;
+  orders: number | null;
+  revenue: number | null;
+  refund: number | null;
+  net: number | null;
+}
+
 export interface ContentImportResult {
   platform: Platform;
   kind: "post" | "profile";
@@ -631,6 +760,8 @@ export const api = {
     request<{ episodes: LegacyPublishEpisode[]; now: string }>(
       "/api/publish/legacy/overview",
     ),
+  publishLegacyBoard: () =>
+    request<LegacyPublishBoard>("/api/publish/legacy/board"),
   publishLegacyEpisode: (id: string) =>
     request<LegacyPublishEpisodeDetail>(
       `/api/publish/legacy/episodes/${encodeURIComponent(id)}`,
