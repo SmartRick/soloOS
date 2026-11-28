@@ -1,0 +1,21 @@
+{
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/demo/**": true,
+    "**/data/**": true,
+    "**/chrome-profile/**": true,
+    "**/logs/**": true,
+    "**/coverage/**": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/demo": true,
+    "**/data": true,
+    "**/pnpm-lock.yaml": true,
+    "**/coverage": true
+  }
+}

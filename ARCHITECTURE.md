@@ -23,3 +23,5 @@ cp .env.example .env   # 填 DATAXAPI_API_KEY / AGENT_API_KEY
 pnpm db:migrate
 pnpm dev               # API :8790 + Web :5173
 ```
+
+在 VS Code 中打开仓库后，按 `Ctrl+Shift+B` 运行默认任务「麦田：一键启动开发环境」：Windows 下会调用 `scripts/dev.ps1`，先检查 Node/pnpm、依赖和 8790/5173 端口，再启动 API + Web。也可以在「终端 → 运行任务」里只启动 API、Web、MCP，或运行类型检查、测试和构建；F5 提供 API、Web 及组合调试配置。
