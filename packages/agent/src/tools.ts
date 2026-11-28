@@ -389,11 +389,73 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
       ),
   };
 
+  const libraryPropose: AgentTool<any> = {
+    name: "library_propose",
+    label: "提交内容库修改建议",
+    description:
+      "对内容库稿件的修改先写成待确认建议，不直接改稿件。用户会在内容库编辑窗口查看 diff 后决定是否应用。传 expectedRevision（刚读取的 revision）作为基线；用户给字数上限时传 maxChars。除非用户明确要求跳过确认，否则优先用这个工具。",
+    parameters: jsonSchema(
+      {
+        personaId: { type: "string" },
+        itemId: { type: "number" },
+        expectedRevision: { type: "number" },
+        summary: {
+          type: "string",
+          description: "用一句话说明改了什么、为什么",
+        },
+        title: { type: "string" },
+        angle: { type: "string" },
+        body: { type: "string" },
+        notes: { type: "string" },
+        status: { type: "string", enum: STATUS_VALUES },
+        folderId: { type: ["number", "null"] },
+        tags: { type: "array", items: { type: "string" } },
+        maxChars: {
+          type: "number",
+          description: "用户要求的正文字数上限；提供时会拒绝超限的正文",
+        },
+      },
+      ["personaId", "itemId"],
+    ),
+    execute: async (_id, params) => {
+      const {
+        personaId,
+        itemId,
+        expectedRevision,
+        maxChars,
+        summary,
+        ...patch
+      } = params;
+      const existing = services.library.get(itemId);
+      if (!existing || existing.personaId !== personaId)
+        throw new Error(`内容不存在或不属于当前画像：${itemId}`);
+      if (
+        maxChars != null &&
+        typeof patch.body === "string" &&
+        patch.body.length > Number(maxChars)
+      )
+        throw new Error(
+          `正文当前 ${patch.body.length} 字，超过用户上限 ${maxChars} 字。请压缩后重试；不要提交超限版本。`,
+        );
+      const proposal = services.libraryProposals.create({
+        personaId,
+        itemId,
+        baseRevision: expectedRevision,
+        summary,
+        patch,
+      });
+      return text({
+        proposal,
+        message: `已提交待确认建议 #${proposal.id}，请在内容库编辑窗口查看 diff 后决定是否应用。`,
+      });
+    },
+  };
+
   const libraryUpdate: AgentTool<any> = {
     name: "library_update",
-    label: "更新内容库稿件",
+    label: "直接更新内容库稿件",
     description:
-      "更新内容库条目的标题、角度、稿件正文 body、素材备注 notes、阶段或文件夹。会生成新版本并保留历史；如传 expectedRevision 且版本不一致会拒绝覆盖。修改正文前先 library_get。",
+      "直接写入内容库并生成新版本，保留历史。默认不要用这个工具；除非用户明确要求“直接改、不用确认”，否则对已有稿件的修改请用 library_propose。如传 expectedRevision 且版本不一致会拒绝覆盖。修改正文前先 library_get。",
     parameters: jsonSchema(
       {
         personaId: { type: "string" },
@@ -838,6 +900,7 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
     libraryList,
     libraryGet,
     libraryCreate,
+    libraryPropose,
     libraryUpdate,
     librarySave,
     folderList,
