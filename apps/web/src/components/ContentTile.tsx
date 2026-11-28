@@ -18,16 +18,14 @@ import {
 import { Cover } from "./Cover";
 import { PlatformLogo } from "./PlatformLogo";
 import { formatNumber, formatDate, PLATFORM_LABELS } from "./ui";
-import { ActionMenu, IconButton, openExternal } from "./WorkspaceUi";
+import { ActionMenu, openExternal } from "./WorkspaceUi";
 
 export function ContentTile({
   post,
   score,
   reasons = [],
-  saved = false,
   busy = false,
   onOpen,
-  onSave,
   onIgnore,
   onArchive,
   ignored = false,
@@ -35,10 +33,8 @@ export function ContentTile({
   post: Post;
   score?: number;
   reasons?: RecommendationReason[];
-  saved?: boolean;
   busy?: boolean;
   onOpen: () => void;
-  onSave: () => void;
   onIgnore?: () => void;
   ignored?: boolean;
   onArchive?: () => void;
@@ -55,6 +51,12 @@ export function ContentTile({
             src={post.coverUrl}
             className="content-cover"
             alt={post.title}
+            fallback={
+              <span className="content-cover-fallback">
+                <strong>{post.title.slice(0, 2) || "内容"}</strong>
+                <small>{PLATFORM_LABELS[post.platform]}</small>
+              </span>
+            }
           />
           {post.type === "video" ? (
             <span className="content-video">
@@ -116,14 +118,6 @@ export function ContentTile({
         ) : null}
       </CardContent>
       <CardFooter className="content-tile-footer">
-        <IconButton
-          label={saved ? "已加入内容库" : "加入内容库"}
-          className={saved ? "is-saved" : ""}
-          disabled={saved || busy}
-          onClick={onSave}
-        >
-          <BookmarkSimpleIcon size={17} weight={saved ? "fill" : "regular"} />
-        </IconButton>
         <button className="content-detail-link" onClick={onOpen}>
           查看详情
         </button>

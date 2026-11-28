@@ -22,7 +22,6 @@ import {
 export function IntelPage({ demo = false }: { demo?: boolean }) {
   const { current } = usePersona();
   const [items, setItems] = useState<RecommendationWithPost[]>([]);
-  const [saved, setSaved] = useState(new Set<string>());
   const [days, setDays] = useState<string[]>([]);
   const [day, setDay] = useState("");
   const [displayDay, setDisplayDay] = useState("");
@@ -45,21 +44,11 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
       return;
     }
     const version = ++loadVersion.current;
-    const [result, library] = await Promise.all([
-      api.recommendations(current.id, day || undefined),
-      api.library(current.id),
-    ]);
+    const result = await api.recommendations(current.id, day || undefined);
     if (version !== loadVersion.current) return;
     setItems(result.items);
     setDays(result.days);
     setDisplayDay(result.day);
-    setSaved(
-      new Set(
-        library.items
-          .filter((item) => item.postId)
-          .map((item) => item.platform + ":" + item.postId),
-      ),
-    );
   }, [current?.id, day]);
   useEffect(() => {
     let active = true;
@@ -100,32 +89,6 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
       setCollecting(false);
     }
   };
-  const save = async (item: RecommendationWithPost) => {
-    if (!current || !item.post) return;
-    setBusy(key(item.post));
-    setError("");
-    try {
-      await api.saveLibrary({
-        personaId: current.id,
-        title: item.post.title,
-        platform: item.platform,
-        postId: item.postId,
-        notes: item.reasons.map((r) => r.label).join("；"),
-      });
-      await api.setRecommendationStatus(item.id, "saved");
-      setSaved((prev) => new Set([...prev, key(item.post!)]));
-      setItems((prev) =>
-        prev.map((row) =>
-          row.id === item.id ? { ...row, status: "saved" } : row,
-        ),
-      );
-      setNotice("已加入内容库，可随时补充创作角度");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
   const ignore = async (item: RecommendationWithPost) => {
     setError("");
     try {
@@ -163,7 +126,6 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
               : item.status === "ignored"
           )
             return false;
-          if (filter === "saved" && !saved.has(key(item.post))) return false;
           if (platform && item.platform !== platform) return false;
           return [item.post.title, item.post.authorName, item.post.text]
             .join(" ")
@@ -179,13 +141,13 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
                   a.post?.publishedAt ?? "",
                 ),
         ),
-    [items, filter, saved, platform, query, sort],
+    [items, filter, platform, query, sort],
   );
   if (!current)
     return (
       <EmptyState
         title="先创建一个创作画像"
-        description="画像用于归档推荐内容和收藏记录。"
+        description="画像用于归档推荐内容和内容库。"
       />
     );
   return (
@@ -242,13 +204,6 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
               count: items.filter((item) => item.status !== "ignored").length,
             },
             {
-              id: "saved",
-              label: "已收藏",
-              count: items.filter(
-                (item) => item.post && saved.has(key(item.post)),
-              ).length,
-            },
-            {
               id: "ignored",
               label: "已忽略",
               count: items.filter((item) => item.status === "ignored").length,
@@ -294,10 +249,8 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
               score={item.score}
               reasons={item.reasons}
               ignored={item.status === "ignored"}
-              saved={saved.has(key(item.post!))}
               busy={busy === key(item.post!)}
               onOpen={() => setDetail(item)}
-              onSave={() => void save(item)}
               onIgnore={() => void ignore(item)}
               onArchive={() => void archive(item)}
             />
@@ -330,7 +283,6 @@ export function IntelPage({ demo = false }: { demo?: boolean }) {
           reasons={detail.reasons}
           onClose={() => setDetail(null)}
           onSaved={() => {
-            setSaved((prev) => new Set([...prev, key(detail.post!)]));
             void api.setRecommendationStatus(detail.id, "saved");
           }}
         />

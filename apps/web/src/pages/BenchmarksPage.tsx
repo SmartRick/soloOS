@@ -47,6 +47,7 @@ import {
 import { FieldGroup } from "../components/ui/field";
 import { ContentTile } from "../components/ContentTile";
 import { ContentDetail } from "../components/ContentDetail";
+import { MetricChart } from "../components/MetricChart";
 import { PlatformLogo } from "../components/PlatformLogo";
 
 function BenchmarkForm({
@@ -239,26 +240,17 @@ export function BenchmarksPage({
     [detail, setDetail] = useState<BenchmarkDetailData | null>(null),
     [opening, setOpening] = useState<number | null>(null);
   const [source, setSource] = useState<Post | null>(null),
-    [saved, setSaved] = useState(new Set<string>()),
     [busy, setBusy] = useState<number | string | null>(null),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const load = useCallback(async () => {
     if (!current) return;
-    const [accounts, content, library] = await Promise.all([
+    const [accounts, content] = await Promise.all([
       api.benchmarks(current.id),
       api.posts(current.id, { limit: 500 }),
-      api.library(current.id),
     ]);
     setItems(accounts.items);
     setPosts(content.items);
-    setSaved(
-      new Set(
-        library.items
-          .filter((item) => item.postId)
-          .map((item) => item.platform + ":" + item.postId),
-      ),
-    );
   }, [current?.id]);
   useEffect(() => {
     void load()
@@ -333,25 +325,7 @@ export function BenchmarksPage({
       await api.removeBenchmark(removing.id);
       setRemoving(null);
       await load();
-      setNotice("已移除对标关系，已收藏内容仍保留");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const save = async (post: Post) => {
-    if (!current) return;
-    setBusy(post.postId);
-    try {
-      await api.saveLibrary({
-        personaId: current.id,
-        title: post.title,
-        platform: post.platform,
-        postId: post.postId,
-      });
-      setSaved((prev) => new Set([...prev, post.platform + ":" + post.postId]));
-      setNotice("已加入内容库");
+      setNotice("已移除对标关系，内容库中的内容仍保留");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -398,7 +372,6 @@ export function BenchmarksPage({
             label: "覆盖平台",
             value: new Set(items.map((item) => item.platform)).size,
           },
-          { label: "收藏内容", value: saved.size },
         ]}
       />
       <div className="workspace-toolbar">
@@ -457,7 +430,7 @@ export function BenchmarksPage({
       ) : !filtered.length ? (
         <EmptyState
           title={query ? "没有找到匹配账号" : "开始关注值得参考的创作者"}
-          description="添加账号后，在这里浏览作品、观察数据并收藏内容。"
+          description="添加账号后，在这里浏览作品、观察数据，打开详情后可加入内容库。"
           action={
             <Button onClick={() => setEditing(null)}>添加第一个账号</Button>
           }
@@ -484,7 +457,11 @@ export function BenchmarksPage({
                     onClick={() => void open(item)}
                     aria-label={"查看账号：" + item.name}
                   >
-                    {item.name.slice(0, 1)}
+                    {item.authorAvatar ? (
+                      <img src={item.authorAvatar} alt={item.name} />
+                    ) : (
+                      item.name.slice(0, 1)
+                    )}
                   </button>
                   <div className="benchmark-card-identity">
                     <button
@@ -589,7 +566,7 @@ export function BenchmarksPage({
           onClose={() => setRemoving(null)}
         >
           <p className="ui-body-copy">
-            将移除当前画像与这个账号的对标关系，内容库中的收藏会保留。
+            将移除当前画像与这个账号的对标关系，内容库中的内容会保留。
           </p>
           <div className="ui-form-footer">
             <Button onClick={() => setRemoving(null)}>取消</Button>
@@ -626,6 +603,40 @@ export function BenchmarksPage({
               { label: "高于基线 2 倍", value: detail.stats.outliers },
             ]}
           />
+          <div className="detail-trend-grid benchmark-trend-grid">
+            <div className="detail-trend-card">
+              <h4>
+                粉丝趋势 <small>按日快照</small>
+              </h4>
+              <MetricChart
+                points={detail.trend.followers
+                  .filter((row) => row.followers != null)
+                  .map((row) => ({
+                    label: row.day,
+                    value: row.followers ?? 0,
+                  }))}
+                color="#0071e3"
+                height={112}
+                ariaLabel="粉丝趋势"
+                empty="同步几次后才有粉丝趋势"
+              />
+            </div>
+            <div className="detail-trend-card">
+              <h4>
+                作品互动中位数 <small>同账号纵向比较</small>
+              </h4>
+              <MetricChart
+                points={detail.trend.engagement.map((row) => ({
+                  label: row.day,
+                  value: row.value,
+                }))}
+                color="#7b5cff"
+                height={112}
+                ariaLabel="作品互动趋势"
+                empty="同步几次后才有作品趋势"
+              />
+            </div>
+          </div>
           <div className="account-detail-note">{detail.benchmark.note}</div>
           <div className="ui-section-title">
             <h3>最近作品</h3>
@@ -644,10 +655,8 @@ export function BenchmarksPage({
                 <ContentTile
                   key={post.postId}
                   post={post}
-                  saved={saved.has(post.platform + ":" + post.postId)}
                   busy={busy === post.postId}
                   onOpen={() => setSource(post)}
-                  onSave={() => void save(post)}
                 />
               ))}
             </div>

@@ -11,6 +11,7 @@ import {
   BinocularsIcon,
   LightbulbIcon,
   DatabaseIcon,
+  ListChecksIcon,
   ChatCircleDotsIcon,
   DeviceMobileIcon,
 } from "@phosphor-icons/react";
@@ -41,6 +42,7 @@ export const NAV_GROUPS = [
     items: [
       { id: "personas", label: "画像与账号", icon: UsersThreeIcon },
       { id: "archive", label: "情报数据存档", icon: DatabaseIcon },
+      { id: "tasks", label: "任务与调度", icon: ListChecksIcon },
       { id: "system", label: "系统与集成", icon: GearSixIcon },
       { id: "widget", label: "手机小组件", icon: DeviceMobileIcon },
     ],

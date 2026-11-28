@@ -24,6 +24,11 @@ import {
   CircleNotchIcon,
   WarningCircleIcon,
   SidebarSimpleIcon,
+  AtIcon,
+  PaperclipIcon,
+  XIcon,
+  UsersThreeIcon,
+  NotePencilIcon,
 } from "@phosphor-icons/react";
 import { useLocation, useNavigate } from "react-router";
 import Markdown from "react-markdown";
@@ -35,14 +40,25 @@ import {
   ActionBarPrimitive,
   ThreadPrimitive,
   useLocalRuntime,
+  useAui,
+  unstable_useMentionAdapter,
+  AttachmentPrimitive,
+  type AttachmentAdapter,
   type ChatModelAdapter,
   type ThreadMessage,
 } from "@assistant-ui/react";
 import { usePersona } from "../state/persona";
-import { Button, Empty, Modal } from "../components/ui";
+import {
+  Button,
+  Empty,
+  Modal,
+  formatNumber,
+  PLATFORM_LABELS,
+} from "../components/ui";
 import { api, request, PERSONAS_INVALIDATED } from "../api";
 import { conversationPath, groupConversations } from "../conversations";
 import { IconButton, SearchBox } from "../components/WorkspaceUi";
+import { stageLabel } from "../components/LibraryEditor";
 
 function messageText(message: ThreadMessage): string {
   return message.content
@@ -66,6 +82,148 @@ function parseSseChunk(chunk: string): { event: string; data: string } | null {
   return data.length ? { event, data: data.join("\n") } : null;
 }
 
+type AgentReference = {
+  type: "benchmark" | "library" | "post";
+  id: string;
+  label: string;
+};
+
+function messageImages(message: ThreadMessage): string[] {
+  const parts = [
+    ...message.content,
+    ...(message.role === "user"
+      ? message.attachments.flatMap((attachment) => attachment.content)
+      : []),
+  ];
+  return parts.flatMap((part) =>
+    part.type === "image" && typeof part.image === "string"
+      ? [part.image]
+      : [],
+  );
+}
+
+function storedMessage(message: ConversationMessage) {
+  const { images, ...rest } = message;
+  const attachments = images?.length
+    ? images.map((image, index) => {
+        const mime = image.startsWith("data:image/png")
+          ? "image/png"
+          : image.startsWith("data:image/webp")
+            ? "image/webp"
+            : "image/jpeg";
+        return {
+          id: `${message.id}-image-${index}`,
+          type: "image" as const,
+          name: `附件 ${index + 1}`,
+          contentType: mime,
+          status: { type: "complete" as const },
+          content: [{ type: "image" as const, image }],
+        };
+      })
+    : undefined;
+  return {
+    ...rest,
+    createdAt: new Date(message.createdAt),
+    attachments,
+  };
+}
+
+function compressImage(file: File, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const abort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal?.addEventListener("abort", abort, { once: true });
+    void createImageBitmap(file)
+      .then((bitmap) => {
+        const scale = Math.min(
+          1,
+          1600 / Math.max(bitmap.width, bitmap.height),
+        );
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("无法处理图片");
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      })
+      .catch(reject)
+      .finally(() => signal?.removeEventListener("abort", abort));
+  });
+}
+
+class CompressedImageAttachmentAdapter implements AttachmentAdapter {
+  accept = "image/png,image/jpeg,image/webp";
+
+  constructor(
+    private readonly personaId: string,
+    private readonly conversationId: string,
+  ) {}
+
+  async add({ file }: { file: File }) {
+    return {
+      id: crypto.randomUUID(),
+      type: "image" as const,
+      name: file.name,
+      contentType: file.type,
+      file,
+      status: { type: "requires-action" as const, reason: "composer-send" as const },
+    };
+  }
+
+  async remove() {}
+
+  async send(
+    attachment: Parameters<AttachmentAdapter["send"]>[0],
+    options?: { signal?: AbortSignal },
+  ) {
+    const image = await compressImage(attachment.file, options?.signal);
+    const response = await fetch(
+      `/api/personas/${encodeURIComponent(this.personaId)}/conversations/${encodeURIComponent(this.conversationId)}/attachments`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          dataUrl: image,
+          name: attachment.name,
+        }),
+        signal: options?.signal,
+      },
+    );
+    if (!response.ok) {
+      let message = `附件上传失败：HTTP ${response.status}`;
+      try {
+        const detail = (await response.json()) as { message?: string };
+        if (detail.message) message = detail.message;
+      } catch {
+        // Keep the HTTP status message.
+      }
+      throw new Error(message);
+    }
+    const stored = (await response.json()) as { url: string };
+    return {
+      ...attachment,
+      status: { type: "complete" as const },
+      content: [
+        { type: "image" as const, image: stored.url, filename: attachment.name },
+      ],
+    };
+  }
+}
+
+const mentionFormatter = {
+  serialize(item: { label: string }) {
+    return `@${item.label} `;
+  },
+  parse(text: string) {
+    return [{ kind: "text" as const, text }];
+  },
+};
+
 type ToolStep = {
   name: string;
   phase: "start" | "end" | "reset";
@@ -74,22 +232,37 @@ type ToolStep = {
 function createAdapter(
   personaId: string,
   onTool: (step: ToolStep) => void,
+  options: {
+    getReferences: () => AgentReference[];
+    contentId?: number;
+    onConsumed: () => void;
+  },
 ): ChatModelAdapter {
   return {
     async *run({ messages, abortSignal }) {
       onTool({ name: "", phase: "reset" });
+      const current = messages.filter(
+        (message) =>
+          message.role === "user" || message.role === "assistant",
+      );
+      const lastUser = current.map((message) => message.role).lastIndexOf("user");
       const payload = {
         personaId,
-        messages: messages
-          .filter(
-            (message) =>
-              message.role === "user" || message.role === "assistant",
-          )
-          .map((message) => ({
-            role: message.role as "user" | "assistant",
-            content: messageText(message),
-          })),
+        contentId: options.contentId,
+        messages: current.map((message, index) => ({
+          role: message.role as "user" | "assistant",
+          content: messageText(message),
+          images:
+            index === lastUser && message.role === "user"
+              ? messageImages(message)
+              : undefined,
+          references:
+            index === lastUser && message.role === "user"
+              ? options.getReferences()
+              : undefined,
+        })),
       };
+      options.onConsumed();
       const response = await fetch("/api/agent/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -183,6 +356,15 @@ function ChatMessage() {
       <MessagePrimitive.If user>
         <div className="aui-message-bubble aui-user">
           <MessagePrimitive.Parts />
+          <MessagePrimitive.Attachments>
+            {({ attachment }) =>
+              attachment.type === "image" ? (
+                <div className="agent-message-attachments">
+                  <StoredAttachmentImage attachment={attachment} />
+                </div>
+              ) : null
+            }
+          </MessagePrimitive.Attachments>
         </div>
       </MessagePrimitive.If>
       <MessagePrimitive.Error>
@@ -218,20 +400,278 @@ function ChatMessage() {
   );
 }
 
+function AttachmentPreview({
+  file,
+  name,
+}: {
+  file: File;
+  name: string;
+}) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const value = URL.createObjectURL(file);
+    setUrl(value);
+    return () => URL.revokeObjectURL(value);
+  }, [file]);
+  return url ? <img src={url} alt={name} /> : null;
+}
+
+function StoredAttachmentImage({
+  attachment,
+}: {
+  attachment: {
+    name: string;
+    file?: File;
+    content?: ReadonlyArray<{ type: string; image?: string }>;
+  };
+}) {
+  if (attachment.file)
+    return (
+      <AttachmentPreview file={attachment.file} name={attachment.name} />
+    );
+  const image = attachment.content?.find(
+    (part) => part.type === "image" && typeof part.image === "string",
+  )?.image;
+  return image ? <img src={image} alt={attachment.name} /> : null;
+}
+
+function AgentComposer({
+  personaId,
+  references,
+  onAddReference,
+  onRemoveReference,
+}: {
+  personaId: string;
+  references: AgentReference[];
+  onAddReference: (reference: AgentReference) => void;
+  onRemoveReference: (reference: AgentReference) => void;
+}) {
+  const [benchmarks, setBenchmarks] = useState<
+    Array<{ id: number; name: string; platform: string; followers: number | null; postCount: number }>
+  >([]);
+  const [library, setLibrary] = useState<
+    Array<{ id: number; title: string; status: string; revision: number }>
+  >([]);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([api.benchmarks(personaId), api.library(personaId)])
+      .then(([accounts, contents]) => {
+        if (!active) return;
+        setBenchmarks(accounts.items);
+        setLibrary(contents.items.filter((item) => item.status !== "archived"));
+      })
+      .catch(() => {
+        // Mentions still work for whatever is already loaded.
+      });
+    return () => {
+      active = false;
+    };
+  }, [personaId]);
+  const aui = useAui();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const mention = unstable_useMentionAdapter({
+    items: [
+      ...benchmarks.map((item) => ({
+        id: `benchmark:${item.id}`,
+        type: "benchmark",
+        label: item.name,
+        description: `${PLATFORM_LABELS[item.platform] ?? item.platform} · ${formatNumber(item.followers)} 粉丝 · ${item.postCount} 条作品`,
+        icon: "benchmark",
+      })),
+      ...library.map((item) => ({
+        id: `library:${item.id}`,
+        type: "library",
+        label: item.title || `内容 ${item.id}`,
+        description: `${stageLabel(item.status)} · r${item.revision}`,
+        icon: "library",
+      })),
+    ],
+    iconMap: { benchmark: UsersThreeIcon, library: NotePencilIcon },
+    fallbackIcon: NotePencilIcon,
+    onInserted: (item) => {
+      const [type, ...rest] = item.id.split(":");
+      if (type !== "benchmark" && type !== "library") return;
+      onAddReference({
+        type,
+        id: rest.join(":"),
+        label: item.label,
+      });
+    },
+  });
+  return (
+    <ComposerPrimitive.TriggerPopoverRoot>
+      <div className="agent-composer-shell">
+        <ComposerPrimitive.TriggerPopover
+          char="@"
+          adapter={mention.adapter}
+          className="agent-mention-popover"
+        >
+          <ComposerPrimitive.TriggerPopover.Directive
+            formatter={mentionFormatter}
+            onInserted={(item) => {
+              const [type, ...rest] = item.id.split(":");
+              if (type !== "benchmark" && type !== "library") return;
+              onAddReference({
+                type,
+                id: rest.join(":"),
+                label: item.label,
+              });
+            }}
+          />
+          <ComposerPrimitive.TriggerPopoverItems>
+            {(items) =>
+              items.length ? (
+                items.map((item, index) => (
+                  <ComposerPrimitive.TriggerPopoverItem
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    className="agent-mention-item"
+                  >
+                    {item.type === "benchmark" ? (
+                      <UsersThreeIcon size={17} />
+                    ) : (
+                      <NotePencilIcon size={17} />
+                    )}
+                    <span>
+                      <strong>{item.label}</strong>
+                      <small>{item.description}</small>
+                    </span>
+                  </ComposerPrimitive.TriggerPopoverItem>
+                ))
+              ) : (
+                <div className="agent-mention-empty">
+                  <AtIcon size={16} />
+                  没有匹配的对标账号或内容库条目
+                </div>
+              )
+            }
+          </ComposerPrimitive.TriggerPopoverItems>
+        </ComposerPrimitive.TriggerPopover>
+        <ComposerPrimitive.Root className="aui-composer">
+          {references.length ? (
+            <div className="agent-reference-chips">
+              {references.map((reference) => (
+                <span
+                  className="agent-reference-chip"
+                  key={reference.type + ":" + reference.id}
+                >
+                  {reference.type === "benchmark" ? (
+                    <UsersThreeIcon size={13} />
+                  ) : (
+                    <NotePencilIcon size={13} />
+                  )}
+                  @{reference.label}
+                  <button
+                    type="button"
+                    aria-label={`移除引用：${reference.label}`}
+                    onClick={() => onRemoveReference(reference)}
+                  >
+                    <XIcon size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <ComposerPrimitive.Attachments>
+            {({ attachment }) =>
+              attachment.type === "image" && attachment.file ? (
+                <div className="agent-attachments">
+                  <AttachmentPrimitive.Root className="agent-attachment">
+                    <AttachmentPreview
+                      file={attachment.file}
+                      name={attachment.name}
+                    />
+                    <span>{attachment.name}</span>
+                    <AttachmentPrimitive.Remove
+                      className="agent-attachment-remove"
+                      aria-label={`移除附件：${attachment.name}`}
+                    >
+                      <XIcon size={12} />
+                    </AttachmentPrimitive.Remove>
+                  </AttachmentPrimitive.Root>
+                </div>
+              ) : null
+            }
+          </ComposerPrimitive.Attachments>
+          <ComposerPrimitive.Input
+            className="aui-input"
+            placeholder="描述你的问题，输入 @ 引用对标账号或内容库，也可以附截图…"
+            rows={2}
+          />
+          <div className="agent-composer-controls">
+            <div className="agent-composer-tools">
+              <button
+                type="button"
+                className="ui-icon-button"
+                aria-label="添加图片附件"
+                title="添加图片附件"
+                onClick={() => fileInput.current?.click()}
+              >
+                <PaperclipIcon size={17} />
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                hidden
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = "";
+                  for (const file of files.slice(0, 6)) {
+                    void aui.composer.addAttachment(file);
+                  }
+                }}
+              />
+              <span>@ 引用 · 支持图片</span>
+            </div>
+            <span className="agent-composer-hint">Enter 发送 · Shift + Enter 换行</span>
+            <ThreadPrimitive.If running={false}>
+              <ComposerPrimitive.Send
+                className="aui-send"
+                aria-label="发送消息"
+                title="发送消息"
+              >
+                <ArrowUpIcon size={19} weight="bold" />
+              </ComposerPrimitive.Send>
+            </ThreadPrimitive.If>
+            <ThreadPrimitive.If running>
+              <ComposerPrimitive.Cancel
+                className="aui-send aui-stop"
+                aria-label="停止生成"
+                title="停止生成"
+              >
+                <StopIcon size={16} weight="fill" />
+              </ComposerPrimitive.Cancel>
+            </ThreadPrimitive.If>
+          </div>
+        </ComposerPrimitive.Root>
+      </div>
+    </ComposerPrimitive.TriggerPopoverRoot>
+  );
+}
+
 function ChatRuntime({
   personaId,
   conversation,
+  contentId,
   onSaved,
   flush,
   initialPrompt,
 }: {
   personaId: string;
   conversation: Conversation;
+  contentId?: number;
   onSaved: (value: ConversationSummary) => void;
   flush: RefObject<() => Promise<void>>;
   initialPrompt?: string;
 }) {
   const [tools, setTools] = useState<ToolStep[]>([]);
+  const [references, setReferences] = useState<AgentReference[]>([]);
+  const referencesRef = useRef<AgentReference[]>([]);
+  const revisionRef = useRef(conversation.revision);
+  referencesRef.current = references;
   const onTool = useCallback(
     (step: ToolStep) =>
       setTools((prev) =>
@@ -242,15 +682,23 @@ function ChatRuntime({
     [],
   );
   const adapter = useMemo(
-    () => createAdapter(personaId, onTool),
-    [personaId, onTool],
+    () =>
+      createAdapter(personaId, onTool, {
+        getReferences: () => referencesRef.current,
+        contentId,
+        onConsumed: () => setReferences([]),
+      }),
+    [personaId, onTool, contentId],
   );
   const runtime = useLocalRuntime(adapter, {
     maxSteps: 4,
-    initialMessages: conversation.messages.map((message) => ({
-      ...message,
-      createdAt: new Date(message.createdAt),
-    })),
+    adapters: {
+      attachments: new CompressedImageAttachmentAdapter(
+        personaId,
+        conversation.id,
+      ),
+    },
+    initialMessages: conversation.messages.map(storedMessage),
   });
   useEffect(() => {
     if (initialPrompt) runtime.thread.composer.setText(initialPrompt);
@@ -258,7 +706,6 @@ function ChatRuntime({
   const [saveError, setSaveError] = useState("");
   const saveRef = useRef<() => void>(() => {});
   useEffect(() => {
-    let revision = conversation.revision;
     let signature = JSON.stringify(conversation.messages);
     let lastUser = conversation.messages
       .filter((message) => message.role === "user")
@@ -276,6 +723,8 @@ function ChatRuntime({
           id: message.id,
           role: message.role as "user" | "assistant",
           content: messageText(message),
+          images:
+            message.role === "user" ? messageImages(message) : undefined,
           createdAt: message.createdAt.toISOString(),
         }))
         .filter((message) => message.content.length > 0);
@@ -291,9 +740,12 @@ function ChatRuntime({
         .then(async () => {
           const saved = await request<Conversation>(
             conversationPath(personaId, conversation.id),
-            { method: "PATCH", body: JSON.stringify({ revision, messages }) },
+            {
+              method: "PATCH",
+              body: JSON.stringify({ revision: revisionRef.current, messages }),
+            },
           );
-          revision = saved.revision;
+          revisionRef.current = saved.revision;
           failure = null;
           onSaved(saved);
           if (active) setSaveError("");
@@ -390,18 +842,37 @@ function ChatRuntime({
                 )}
                 {{
                   persona_context: "读取画像",
+                  persona_list: "读取画像列表",
+                  account_list: "读取自有账号",
                   benchmark_list: "查询对标账号",
-                  posts_list: "检索内容",
-                  archive_calls: "读取调用记录",
-                  library_save: "保存到内容库",
-                  library_list: "读取内容库",
-                  insights_search: "检索历史洞察",
                   benchmark_sync: "同步账号",
                   benchmark_add: "添加对标",
-                  spend_today: "读取花费",
+                  posts_list: "检索内容",
+                  content_get: "读取内容详情",
+                  content_import: "从链接导入",
+                  content_analysis: "读取转写拆解",
+                  content_transcribe: "发起转写拆解",
+                  recommendations_list: "读取每日推荐",
+                  discover_run: "采集与推荐",
+                  library_save: "加入内容库",
+                  library_list: "读取内容库",
+                  library_get: "读取稿件",
+                  library_create: "新建内容",
+                  library_update: "更新稿件",
+                  folder_list: "读取文件夹",
+                  folder_create: "新建文件夹",
+                  folder_delete: "删除文件夹",
+                  job_list: "读取任务列表",
+                  job_get: "读取任务",
+                  job_cancel: "取消任务",
+                  job_retry: "重试任务",
+                  job_discover: "排队采集",
+                  job_import: "排队导入",
+                  insights_search: "检索历史洞察",
                   insight_write: "保存洞察",
-                  persona_list: "读取画像列表",
+                  archive_calls: "读取调用记录",
                   archive_media: "查询素材",
+                  spend_today: "读取花费",
                 }[tool.name] || tool.name}
                 <span>
                   {tool.phase === "start"
@@ -422,34 +893,30 @@ function ChatRuntime({
             </Button>
           </div>
         ) : null}
-        <ComposerPrimitive.Root className="aui-composer">
-          <ComposerPrimitive.Input
-            className="aui-input"
-            placeholder="描述你的问题，或继续完善一个创作想法…"
-            rows={2}
-          />
-          <div className="agent-composer-controls">
-            <span>Enter 发送 · Shift + Enter 换行</span>
-            <ThreadPrimitive.If running={false}>
-              <ComposerPrimitive.Send
-                className="aui-send"
-                aria-label="发送消息"
-                title="发送消息"
-              >
-                <ArrowUpIcon size={19} weight="bold" />
-              </ComposerPrimitive.Send>
-            </ThreadPrimitive.If>
-            <ThreadPrimitive.If running>
-              <ComposerPrimitive.Cancel
-                className="aui-send aui-stop"
-                aria-label="停止生成"
-                title="停止生成"
-              >
-                <StopIcon size={16} weight="fill" />
-              </ComposerPrimitive.Cancel>
-            </ThreadPrimitive.If>
-          </div>
-        </ComposerPrimitive.Root>
+        <AgentComposer
+          personaId={personaId}
+          references={references}
+          onAddReference={(reference) =>
+            setReferences((prev) =>
+              prev.some(
+                (item) =>
+                  item.type === reference.type && item.id === reference.id,
+              )
+                ? prev
+                : [...prev, reference],
+            )
+          }
+          onRemoveReference={(reference) =>
+            setReferences((prev) =>
+              prev.filter(
+                (item) =>
+                  !(
+                    item.type === reference.type && item.id === reference.id
+                  ),
+              ),
+            )
+          }
+        />
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );
@@ -554,7 +1021,7 @@ function AgentWorkspace({
           if (!value.messages.length)
             setPrompt({
               id: value.id,
-              text: `请帮我继续完善这条内容，结合当前画像给出可执行的脚本或文案草稿。\n\n标题：${content.title}\n创作角度：${content.angle || "待补充"}\n现有备注与素材：\n${content.notes || "暂无"}`,
+              text: `请帮我继续完善这条内容，结合当前画像给出可执行的脚本或文案草稿。\n\n标题：${content.title}\n创作角度：${content.angle || "待补充"}\n我的稿件：\n${content.body || "还没有正文"}\n来源素材与备注：\n${content.notes || "暂无"}`,
             });
           if (!conversationId)
             navigate(
@@ -707,6 +1174,7 @@ function AgentWorkspace({
             key={conversation.id}
             personaId={personaId}
             conversation={conversation}
+            contentId={contentId}
             onSaved={saved}
             flush={flush}
             initialPrompt={

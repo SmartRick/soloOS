@@ -11,6 +11,7 @@ import { BenchmarksPage } from "./pages/BenchmarksPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { ArchivePage } from "./pages/ArchivePage";
 import { IntelPage } from "./pages/IntelPage";
+import { TasksPage } from "./pages/TasksPage";
 import { isOperationsPage, pageForPath } from "./navigation";
 import { Button, Empty } from "./components/ui";
 
@@ -62,6 +63,7 @@ function AppInner() {
         {page === "benchmarks" ? <BenchmarksPage key={current?.id} health={health} onNavigate={setPage} /> : null}
         {page === "library" ? <LibraryPage key={current?.id} onNavigate={setPage} /> : null}
         {page === "archive" ? <ArchivePage /> : null}
+        {page === "tasks" ? <TasksPage key={current?.id} /> : null}
         {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
         {page && operationsPage ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
         {!page ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}

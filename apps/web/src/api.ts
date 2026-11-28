@@ -1,6 +1,9 @@
 import type {
   BenchmarkAccount,
+  LibraryFolder,
+  ContentAnalysis,
   LibraryItem,
+  LibraryVersion,
   OwnAccount,
   Persona,
   PersonaInput,
@@ -70,7 +73,31 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export interface BenchmarkWithAuthor extends BenchmarkAccount {
   authorFollowers: number | null;
   authorTier: string;
+  authorAvatar: string;
   postCount: number;
+}
+
+export interface TrendPoint {
+  day: string;
+  value: number;
+}
+
+export interface BenchmarkTrend {
+  followers: Array<{ day: string; followers: number | null; postsCount: number | null }>;
+  engagement: TrendPoint[];
+  posts: Array<{
+    platform: Platform;
+    postId: string;
+    title: string;
+    series: Array<{
+      day: string;
+      views: number | null;
+      likes: number | null;
+      comments: number | null;
+      favorites: number | null;
+      shares: number | null;
+    }>;
+  }>;
 }
 
 export interface DataXCall {
@@ -137,6 +164,7 @@ export interface RecommendationWithPost extends Recommendation {
 export interface ContentDetailData {
   post: Post;
   author: PostAuthor | null;
+  analysis: ContentAnalysis | null;
   libraryItem: LibraryItem | null;
   media: MediaAsset[];
   history: Array<{
@@ -147,10 +175,19 @@ export interface ContentDetailData {
     favorites: number | null;
     shares: number | null;
   }>;
+  snapshots: Array<{
+    day: string;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    favorites: number | null;
+    shares: number | null;
+  }>;
 }
 export interface BenchmarkDetailData {
   benchmark: BenchmarkWithAuthor;
   posts: Post[];
+  trend: BenchmarkTrend;
   stats: {
     totalPosts: number;
     totalLikes: number;
@@ -164,6 +201,56 @@ export interface DiscoverResult {
   recommendations: number;
   day: string;
   sources: string[];
+}
+
+export interface Job {
+  id: string;
+  type: string;
+  personaId: string | null;
+  payload: Record<string, unknown>;
+  status: "pending" | "running" | "done" | "failed" | "cancelled";
+  attempts: number;
+  lastError: string;
+  result: unknown;
+  runAfter: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+export interface PersonaSchedule {
+  personaId: string;
+  enabled: boolean;
+  intelTime: string;
+  reviewTime: string;
+  timezone: string;
+  platforms: Platform[];
+  lastIntelDay: string | null;
+  lastReviewDay: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReviewSnapshot {
+  id: number;
+  personaId: string;
+  day: string;
+  kind: string;
+  summary: string;
+  metrics: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ContentImportResult {
+  platform: Platform;
+  kind: "post" | "profile";
+  post: Post | null;
+  author: PostAuthor | null;
+  benchmark: BenchmarkAccount | null;
+  libraryItem: LibraryItem | null;
+  synced: boolean;
+  syncError?: string;
+  warnings: string[];
 }
 
 export const api = {
@@ -355,5 +442,130 @@ export const api = {
   libraryItem: (personaId: string, id: number) =>
     request<LibraryItem>(
       `/api/personas/${encodeURIComponent(personaId)}/library/${id}`,
+    ),
+  libraryVersions: (personaId: string, id: number) =>
+    request<{ items: LibraryVersion[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${id}/versions`,
+    ),
+  restoreLibraryVersion: (
+    personaId: string,
+    id: number,
+    versionId: number,
+  ) =>
+    request<LibraryItem>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${id}/versions/${versionId}/restore`,
+      { method: "POST" },
+    ),
+  folders: (personaId: string) =>
+    request<{ items: LibraryFolder[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-folders`,
+    ),
+  createFolder: (personaId: string, name: string, color = "") =>
+    request<LibraryFolder>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-folders`,
+      {
+        method: "POST",
+        body: JSON.stringify({ personaId, name, color }),
+      },
+    ),
+  updateFolder: (
+    personaId: string,
+    id: number,
+    patch: { name?: string; color?: string },
+  ) =>
+    request<LibraryFolder>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-folders/${id}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  deleteFolder: (personaId: string, id: number) =>
+    request<void>(
+      `/api/personas/${encodeURIComponent(personaId)}/library-folders/${id}`,
+      { method: "DELETE" },
+    ),
+  jobs: (personaId: string, status?: string) => {
+    const search = new URLSearchParams({ personaId });
+    if (status) search.set("status", status);
+    return request<{ items: Job[] }>(`/api/jobs?${search.toString()}`);
+  },
+  job: (id: string) => request<Job>(`/api/jobs/${encodeURIComponent(id)}`),
+  cancelJob: (id: string) =>
+    request<Job>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
+  retryJob: (id: string) =>
+    request<Job>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
+      method: "POST",
+    }),
+  enqueueDiscover: (personaId: string, platforms?: Platform[]) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/jobs/discover`,
+      { method: "POST", body: JSON.stringify({ platforms }) },
+    ),
+  enqueueRefreshBenchmarks: (personaId: string) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/jobs/refresh-benchmarks`,
+      { method: "POST" },
+    ),
+  schedule: (personaId: string) =>
+    request<PersonaSchedule>(
+      `/api/personas/${encodeURIComponent(personaId)}/schedule`,
+    ),
+  updateSchedule: (
+    personaId: string,
+    patch: Partial<
+      Pick<
+        PersonaSchedule,
+        "enabled" | "intelTime" | "reviewTime" | "timezone" | "platforms"
+      >
+    >,
+  ) =>
+    request<PersonaSchedule>(
+      `/api/personas/${encodeURIComponent(personaId)}/schedule`,
+      { method: "PUT", body: JSON.stringify(patch) },
+    ),
+  reviews: (personaId: string, limit = 30) =>
+    request<{ items: ReviewSnapshot[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/reviews?limit=${limit}`,
+    ),
+  attachmentUsage: (personaId: string) =>
+    request<{ count: number; bytes: number; limitBytes: number }>(
+      `/api/personas/${encodeURIComponent(personaId)}/attachments/usage`,
+    ),
+  runReview: (personaId: string) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/reviews/run`,
+      { method: "POST" },
+    ),
+  analyzeContent: (
+    personaId: string,
+    platform: Platform,
+    postId: string,
+  ) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/content/${platform}/${encodeURIComponent(postId)}/analyze`,
+      { method: "POST" },
+    ),
+  contentAnalysis: (
+    personaId: string,
+    platform: Platform,
+    postId: string,
+  ) =>
+    request<{ analysis: ContentAnalysis | null; job: Job | null }>(
+      `/api/personas/${encodeURIComponent(personaId)}/content/${platform}/${encodeURIComponent(postId)}/analysis`,
+    ),
+  importContent: (
+    personaId: string,
+    input: {
+      url: string;
+      target?: "library" | "benchmark" | "both";
+      folderId?: number;
+      folderName?: string;
+      notes?: string;
+      title?: string;
+    },
+  ) =>
+    request<ContentImportResult>(
+      `/api/personas/${encodeURIComponent(personaId)}/content/import`,
+      { method: "POST", body: JSON.stringify(input) },
     ),
 };

@@ -1,72 +1,229 @@
-import { useState } from "react";
-import type { LibraryItem } from "@maitian/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  LibraryFolder,
+  LibraryItem,
+  LibraryStatus,
+  LibraryVersion,
+} from "@maitian/shared";
+import {
+  CheckCircleIcon,
+  ClockIcon,
+  WarningCircleIcon,
+  ArrowCounterClockwiseIcon,
+} from "@phosphor-icons/react";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
 import { Button, Field, Input, Select, Textarea, PLATFORM_LABELS } from "./ui";
 import { FieldGroup } from "./ui/field";
 import { Panel, Notice } from "./WorkspaceUi";
+import { Cover } from "./Cover";
 
 export const LIBRARY_STAGES = [
   { id: "saved", label: "待整理" },
-  { id: "selected", label: "已计划" },
   { id: "scripting", label: "创作中" },
   { id: "used", label: "已完成" },
-];
+] as const;
+
+export type LibraryStage = (typeof LIBRARY_STAGES)[number]["id"];
+
 export function stageLabel(status: string) {
   return status === "archived"
     ? "已归档"
     : (LIBRARY_STAGES.find((item) => item.id === status)?.label ?? "待整理");
 }
+
+type FormState = {
+  title: string;
+  angle: string;
+  body: string;
+  notes: string;
+  tags: string;
+  status: LibraryStatus;
+  platform: string;
+  folderId: string;
+};
+
+function formOf(item?: LibraryItem): FormState {
+  return {
+    title: item?.title ?? "",
+    angle: item?.angle ?? "",
+    body: item?.body ?? "",
+    notes: item?.notes ?? "",
+    tags: item?.tags.join("、") ?? "",
+    status: item?.status ?? "saved",
+    platform: item?.platform ?? "",
+    folderId: item?.folderId ? String(item.folderId) : "",
+  };
+}
+
+type SaveState = "idle" | "saving" | "saved" | "error" | "conflict";
+
 export function LibraryEditor({
-  item,
+  item: initial,
+  folders,
+  defaultFolderId,
   onClose,
   onSaved,
 }: {
   item?: LibraryItem;
+  folders: LibraryFolder[];
+  defaultFolderId?: number | null;
   onClose: () => void;
   onSaved: (value: LibraryItem) => void;
 }) {
   const { current } = usePersona();
-  const [form, setForm] = useState({
-    title: item?.title ?? "",
-    angle: item?.angle ?? "",
-    notes: item?.notes ?? "",
-    tags: item?.tags.join("、") ?? "",
-    status: item?.status === "inbox" ? "saved" : (item?.status ?? "saved"),
-    platform: item?.platform ?? "",
+  const [item, setItem] = useState<LibraryItem | undefined>(initial);
+  const [form, setForm] = useState<FormState>(() => {
+    const value = formOf(initial);
+    if (!initial && defaultFolderId)
+      value.folderId = String(defaultFolderId);
+    return value;
   });
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const set = (name: keyof typeof form, value: string) =>
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [savedAt, setSavedAt] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const [versions, setVersions] = useState<LibraryVersion[] | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const formRef = useRef(form);
+  const itemRef = useRef(item);
+  const revisionRef = useRef(item?.revision ?? 0);
+  const signatureRef = useRef("");
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  formRef.current = form;
+  itemRef.current = item;
+
+  const payloadOf = useCallback((value: FormState) => {
+    return {
+      title: value.title.trim(),
+      angle: value.angle.trim(),
+      body: value.body,
+      notes: value.notes,
+      tags: value.tags
+        .split(/[、,，\n]/)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      status: value.status,
+      platform: value.platform || null,
+      folderId: value.folderId ? Number(value.folderId) : null,
+    };
+  }, []);
+
+  useEffect(() => {
+    signatureRef.current = JSON.stringify(payloadOf(formOf(initial)));
+    // Only the initial item resets the signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial?.id]);
+
+  useEffect(() => {
+    const dirty = JSON.stringify(payloadOf(form)) !== signatureRef.current;
+    dirtyRef.current = dirty;
+    if (!item || !dirty) return;
+    const timer = window.setTimeout(() => void flush(), 900);
+    return () => window.clearTimeout(timer);
+    // flush intentionally reads the latest refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form, item?.id, payloadOf]);
+
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, []);
+
+  const flush = async () => {
+    const active = itemRef.current;
+    if (!active) return;
+    const payload = payloadOf(formRef.current);
+    const signature = JSON.stringify(payload);
+    if (signature === signatureRef.current) {
+      dirtyRef.current = false;
+      return;
+    }
+    if (!payload.title) {
+      setSaveState("error");
+      setError("标题不能为空");
+      return;
+    }
+    if (savingRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    savingRef.current = true;
+    setSaveState("saving");
+    setError("");
+    try {
+      const saved = await api.updateLibrary(active.personaId, active.id, {
+        ...payload,
+        expectedRevision: revisionRef.current,
+      });
+      revisionRef.current = saved.revision;
+      signatureRef.current = signature;
+      setItem(saved);
+      itemRef.current = saved;
+      setSavedAt(
+        new Intl.DateTimeFormat("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date()),
+      );
+      dirtyRef.current = JSON.stringify(payloadOf(formRef.current)) !== signature;
+      setSaveState("saved");
+      onSaved(saved);
+    } catch (reason) {
+      const status = (reason as { status?: number }).status;
+      if (status === 409) {
+        setSaveState("conflict");
+        setError(
+          "这条内容已在别处更新，当前修改没有覆盖服务器版本。请关闭后重新打开，或点“载入最新版本”。",
+        );
+      } else {
+        setSaveState("error");
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    } finally {
+      savingRef.current = false;
+      if (pendingRef.current) {
+        pendingRef.current = false;
+        void flush();
+      }
+    }
+  };
+
+  const set = <K extends keyof FormState>(name: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [name]: value }));
-  const submit = async () => {
+  };
+
+  const create = async () => {
     if (!current) return;
+    if (!form.title.trim()) {
+      setError("先给这条内容一个标题");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const patch = {
-        title: form.title.trim(),
-        angle: form.angle.trim(),
-        notes: form.notes.trim(),
-        tags: form.tags
-          .split(/[、,，\n]/)
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-        status: form.status,
-      };
-      const saved = item
-        ? await api.updateLibrary(current.id, item.id, {
-            ...patch,
-            platform: form.platform || null,
-          })
-        : await api.saveLibrary({
-            ...patch,
-            personaId: current.id,
-            kind: ["selected", "scripting", "used"].includes(form.status)
-              ? "topic"
-              : "inspiration",
-            platform: form.platform || undefined,
-          });
+      const payload = payloadOf(form);
+      const saved = await api.saveLibrary({
+        ...payload,
+        personaId: current.id,
+        platform: payload.platform ?? undefined,
+        kind: form.status === "saved" ? "inspiration" : "topic",
+      });
+      setItem(saved);
+      itemRef.current = saved;
+      revisionRef.current = saved.revision;
+      signatureRef.current = JSON.stringify(payloadOf(form));
+      setSaveState("saved");
+      setSavedAt("刚刚");
+      setNotice("内容已创建，之后的修改会自动保存");
       onSaved(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -74,25 +231,140 @@ export function LibraryEditor({
       setBusy(false);
     }
   };
+
+  const reloadLatest = async () => {
+    const active = itemRef.current;
+    if (!active) return;
+    setBusy(true);
+    try {
+      const latest = await api.libraryItem(active.personaId, active.id);
+      setItem(latest);
+      itemRef.current = latest;
+      revisionRef.current = latest.revision;
+      const next = formOf(latest);
+      setForm(next);
+      formRef.current = next;
+      signatureRef.current = JSON.stringify(payloadOf(next));
+      setSaveState("saved");
+      setError("");
+      onSaved(latest);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openVersions = async () => {
+    const active = itemRef.current;
+    if (!active) return;
+    setVersionsOpen((value) => !value);
+    if (versions !== null) return;
+    try {
+      const result = await api.libraryVersions(active.personaId, active.id);
+      setVersions(result.items);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const restore = async (version: LibraryVersion) => {
+    const active = itemRef.current;
+    if (!active) return;
+    if (
+      !window.confirm(
+        `恢复到版本 r${version.revision}？当前内容会保存为一个新版本，不会丢失。`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api.restoreLibraryVersion(
+        active.personaId,
+        active.id,
+        version.id,
+      );
+      setItem(saved);
+      itemRef.current = saved;
+      revisionRef.current = saved.revision;
+      const next = formOf(saved);
+      setForm(next);
+      formRef.current = next;
+      signatureRef.current = JSON.stringify(payloadOf(next));
+      setVersions(null);
+      setSaveState("saved");
+      setNotice(`已恢复到 r${version.revision}，并生成新版本 r${saved.revision}`);
+      onSaved(saved);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = async () => {
+    if (itemRef.current && dirtyRef.current) await flush();
+    if (dirtyRef.current) {
+      if (!window.confirm("还有修改没有保存成功，确定关闭吗？")) return;
+    }
+    onClose();
+  };
+
+  const stateLabel = useMemo(() => {
+    if (!item) return "新建后自动保存";
+    if (saveState === "saving") return "正在保存…";
+    if (saveState === "saved")
+      return savedAt ? `已保存 ${savedAt}` : "已保存";
+    if (saveState === "conflict") return "版本冲突";
+    if (saveState === "error") return "保存失败";
+    return dirtyRef.current ? "有未保存修改" : "已同步";
+  }, [item, saveState, savedAt]);
+
   return (
     <Panel
       title={item ? "编辑内容" : "新建内容"}
       description={
-        item?.postId ? "保留来源，补充你自己的创作角度与素材。" : undefined
+        item
+          ? "稿件正文与来源素材分开保存，修改会自动留版本。"
+          : "先建一条内容，再在同一个窗口里继续写。"
       }
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      onClose={() => void close()}
       wide
     >
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          if (!item) void create();
+          else void flush();
         }}
       >
         <FieldGroup>
-          <Notice message={error} error />
+          <Notice message={error} error onClose={() => setError("")} />
+          <Notice message={notice} onClose={() => setNotice("")} />
+          <div className="library-editor-status">
+            <span className={"save-" + saveState}>
+              {saveState === "saving" ? (
+                <ClockIcon size={14} />
+              ) : saveState === "error" || saveState === "conflict" ? (
+                <WarningCircleIcon size={14} />
+              ) : (
+                <CheckCircleIcon size={14} />
+              )}
+              {stateLabel}
+            </span>
+            {item ? (
+              <span className="ui-muted">
+                版本 r{item.revision} · 来源{" "}
+                {item.postId ? "作品链接" : "手工创建"}
+              </span>
+            ) : null}
+            {saveState === "conflict" ? (
+              <Button size="sm" onClick={() => void reloadLatest()} disabled={busy}>
+                载入最新版本
+              </Button>
+            ) : null}
+          </div>
           <Field label="标题">
             <Input
               autoFocus
@@ -107,7 +379,9 @@ export function LibraryEditor({
             <Field label="创作进度">
               <Select
                 value={form.status}
-                onChange={(event) => set("status", event.target.value)}
+                onChange={(event) =>
+                  set("status", event.target.value as LibraryStatus)
+                }
               >
                 {LIBRARY_STAGES.map((stage) => (
                   <option key={stage.id} value={stage.id}>
@@ -117,6 +391,19 @@ export function LibraryEditor({
                 {form.status === "archived" ? (
                   <option value="archived">已归档</option>
                 ) : null}
+              </Select>
+            </Field>
+            <Field label="文件夹">
+              <Select
+                value={form.folderId}
+                onChange={(event) => set("folderId", event.target.value)}
+              >
+                <option value="">未分组</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Field label={item?.postId ? "来源平台" : "目标平台"}>
@@ -143,34 +430,103 @@ export function LibraryEditor({
               placeholder="准备回应什么问题？加入什么自己的经历或观点？"
             />
           </Field>
-          <Field label="备注与草稿">
-            <Textarea
-              className="textarea draft-textarea"
-              rows={8}
-              maxLength={30000}
-              value={form.notes}
-              onChange={(event) => set("notes", event.target.value)}
-              placeholder="素材、参考、脚本提纲，都可以先记在这里。"
-            />
-          </Field>
-          <Field label="标签" hint="用逗号或顿号分隔">
-            <Input
-              value={form.tags}
-              onChange={(event) => set("tags", event.target.value)}
-              placeholder="案例、口播、待补素材"
-            />
-          </Field>
+          <div className="library-editor-columns">
+            <Field label="我的稿件" hint="正式正文；导出和后续发布素材从这里取">
+              <Textarea
+                className="textarea draft-textarea"
+                rows={13}
+                maxLength={200000}
+                value={form.body}
+                onChange={(event) => set("body", event.target.value)}
+                placeholder="在这里写开头、正文和结尾。可以先用提纲。"
+              />
+            </Field>
+            <div className="library-editor-side">
+              {item?.coverUrl ? (
+                <div className="library-editor-cover">
+                  <Cover
+                    src={item.coverUrl}
+                    className="library-cover-img"
+                    alt={item.title}
+                  />
+                </div>
+              ) : null}
+              <Field
+                label="来源素材与备注"
+                hint="原帖摘录、案例、参考、待补素材；不会覆盖正式稿件"
+              >
+                <Textarea
+                  rows={item?.coverUrl ? 7 : 10}
+                  maxLength={200000}
+                  value={form.notes}
+                  onChange={(event) => set("notes", event.target.value)}
+                  placeholder="素材、参考、脚本提纲，都可以先记在这里。"
+                />
+              </Field>
+              <Field label="标签" hint="用逗号或顿号分隔">
+                <Input
+                  value={form.tags}
+                  onChange={(event) => set("tags", event.target.value)}
+                  placeholder="案例、口播、待补素材"
+                />
+              </Field>
+            </div>
+          </div>
+          {item ? (
+            <div className="library-version-box">
+              <button
+                type="button"
+                className="ui-text-button"
+                onClick={() => void openVersions()}
+              >
+                <ArrowCounterClockwiseIcon size={15} />
+                {versionsOpen ? "收起版本历史" : "版本历史"}
+              </button>
+              {versionsOpen ? (
+                versions === null ? (
+                  <p className="ui-muted">加载版本…</p>
+                ) : versions.length ? (
+                  <div className="library-version-list">
+                    {versions.map((version) => (
+                      <div key={version.id}>
+                        <span>
+                          r{version.revision} · {version.source} ·{" "}
+                          {new Date(version.createdAt).toLocaleString("zh-CN")}
+                        </span>
+                        <button
+                          type="button"
+                          className="ui-text-button"
+                          disabled={busy}
+                          onClick={() => void restore(version)}
+                        >
+                          恢复
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="ui-muted">还没有历史版本。</p>
+                )
+              ) : null}
+            </div>
+          ) : null}
           <div className="ui-form-footer">
-            <Button disabled={busy} onClick={onClose}>
-              取消
+            <Button type="button" disabled={busy} onClick={() => void close()}>
+              关闭
             </Button>
-            <Button
-              variant="primary"
-              type="submit"
-              disabled={busy || !form.title.trim()}
-            >
-              {busy ? "保存中…" : "保存内容"}
-            </Button>
+            {item ? (
+              <Button
+                variant="primary"
+                type="submit"
+                disabled={busy || saveState === "saving"}
+              >
+                保存
+              </Button>
+            ) : (
+              <Button variant="primary" type="submit" disabled={busy}>
+                {busy ? "创建中…" : "创建内容"}
+              </Button>
+            )}
           </div>
         </FieldGroup>
       </form>

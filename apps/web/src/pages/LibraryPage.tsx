@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
-import type { LibraryItem, Post } from "@maitian/shared";
+import type { LibraryFolder, LibraryItem, Post } from "@maitian/shared";
 import {
   PlusIcon,
   PencilSimpleIcon,
@@ -9,13 +9,22 @@ import {
   ChatCircleDotsIcon,
   ArrowSquareOutIcon,
   DownloadSimpleIcon,
-  RowsIcon,
-  ColumnsIcon,
+  FolderIcon,
+  FolderSimplePlusIcon,
+  TrashIcon,
+  TagIcon,
 } from "@phosphor-icons/react";
 import { api } from "../api";
 import { usePersona } from "../state/persona";
 import type { Page } from "../components/AppShell";
-import { Button, Select, formatDate, PLATFORM_LABELS } from "../components/ui";
+import {
+  Button,
+  Input,
+  Select,
+  Modal,
+  formatDate,
+  PLATFORM_LABELS,
+} from "../components/ui";
 import {
   ActionMenu,
   EmptyState,
@@ -30,19 +39,26 @@ import {
   stageLabel,
 } from "../components/LibraryEditor";
 import { ContentDetail } from "../components/ContentDetail";
-import { Card } from "../components/ui/card";
+import { Cover } from "../components/Cover";
 import { PlatformLogo } from "../components/PlatformLogo";
+import { Field } from "../components/ui";
+import { FieldGroup } from "../components/ui/field";
 
 function exportDraft(item: LibraryItem) {
-  const text =
-    "# " +
-    item.title +
-    "\n\n" +
-    (item.angle ? "## 创作角度\n\n" + item.angle + "\n\n" : "") +
-    "## 草稿与素材\n\n" +
-    item.notes +
-    "\n\n" +
-    item.tags.map((tag) => "#" + tag).join(" ");
+  const source =
+    item.platform && item.postId
+      ? `\n\n> 来源：${PLATFORM_LABELS[item.platform] ?? item.platform} · ${item.postId}`
+      : "";
+  const text = [
+    "# " + item.title,
+    item.angle ? "## 创作角度\n\n" + item.angle : "",
+    item.body ? "## 稿件\n\n" + item.body : "",
+    item.notes ? "## 素材与备注\n\n" + item.notes : "",
+    item.tags.map((tag) => "#" + tag).join(" "),
+    source,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   const url = URL.createObjectURL(
     new Blob([text], { type: "text/markdown;charset=utf-8" }),
   );
@@ -52,6 +68,151 @@ function exportDraft(item: LibraryItem) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+function snippet(item: LibraryItem): string {
+  const value = item.body || item.angle || item.notes;
+  return value.replace(/\s+/g, " ").slice(0, 120) || "还没有正文，打开继续写";
+}
+
+function LibraryCard({
+  item,
+  folder,
+  busy,
+  onEdit,
+  onSource,
+  onAgent,
+  onArchive,
+  onRestore,
+  onExport,
+}: {
+  item: LibraryItem;
+  folder?: LibraryFolder;
+  busy: boolean;
+  onEdit: () => void;
+  onSource: () => void;
+  onAgent: () => void;
+  onArchive: () => void;
+  onRestore: () => void;
+  onExport: () => void;
+}) {
+  return (
+    <article
+      className="library-card"
+      draggable
+      title="拖到左侧文件夹可以移动分组"
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/plain", String(item.id));
+        event.dataTransfer.effectAllowed = "move";
+      }}
+    >
+      <button
+        className="library-card-cover"
+        onClick={onEdit}
+        aria-label={`打开内容：${item.title}`}
+      >
+        <Cover
+          src={item.coverUrl}
+          className="library-cover-img"
+          alt={item.title}
+          fallback={
+            <span className="library-cover-fallback">
+              <strong>{item.title.slice(0, 2) || "内容"}</strong>
+              <small>{stageLabel(item.status)}</small>
+            </span>
+          }
+        />
+        <span className={"library-stage stage-" + item.status}>
+          {stageLabel(item.status)}
+        </span>
+        {item.platform ? (
+          <span className="library-platform">
+            <PlatformLogo platform={item.platform} />
+            {PLATFORM_LABELS[item.platform]}
+          </span>
+        ) : null}
+      </button>
+      <div className="library-card-body">
+        <button className="library-card-title" onClick={onEdit}>
+          {item.title || "未命名内容"}
+        </button>
+        <p className="library-card-snippet">{snippet(item)}</p>
+        <div className="library-card-meta">
+          {folder ? (
+            <span>
+              <FolderIcon size={13} />
+              {folder.name}
+            </span>
+          ) : (
+            <span className="ui-muted">未分组</span>
+          )}
+          <time>{formatDate(item.updatedAt)}</time>
+        </div>
+        {item.tags.length ? (
+          <div className="ui-tags">
+            {item.tags.slice(0, 3).map((tag) => (
+              <span key={tag}>
+                <TagIcon size={11} />
+                {tag}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <footer className="library-card-footer">
+          <span className="ui-muted">r{item.revision}</span>
+          <div className="ui-actions">
+            {item.postId ? (
+              <IconButton
+                label={"查看来源：" + item.title}
+                onClick={onSource}
+                disabled={busy}
+              >
+                <ArrowSquareOutIcon size={16} />
+              </IconButton>
+            ) : null}
+            <IconButton
+              label={"编辑：" + item.title}
+              onClick={onEdit}
+              disabled={busy}
+            >
+              <PencilSimpleIcon size={16} />
+            </IconButton>
+            <ActionMenu
+              label={"操作：" + item.title}
+              items={[
+                {
+                  label: "交给 Agent 继续创作",
+                  icon: <ChatCircleDotsIcon size={16} />,
+                  action: onAgent,
+                },
+                {
+                  label: "导出 Markdown",
+                  icon: <DownloadSimpleIcon size={16} />,
+                  action: onExport,
+                },
+                ...(item.status === "archived"
+                  ? [
+                      {
+                        label: "恢复到待整理",
+                        icon: <ArrowUUpLeftIcon size={16} />,
+                        action: onRestore,
+                      },
+                    ]
+                  : [
+                      {
+                        label: "归档",
+                        icon: <ArchiveIcon size={16} />,
+                        action: onArchive,
+                      },
+                    ]),
+              ]}
+            />
+          </div>
+        </footer>
+      </div>
+    </article>
+  );
+}
+
 export function LibraryPage({
   onNavigate: _onNavigate,
 }: {
@@ -59,148 +220,93 @@ export function LibraryPage({
 }) {
   const { current } = usePersona();
   const navigate = useNavigate();
-  const [items, setItems] = useState<LibraryItem[]>([]),
-    [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState("active"),
-    [query, setQuery] = useState(""),
-    [platform, setPlatform] = useState(""),
-    [view, setView] = useState("list");
+  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [folders, setFolders] = useState<LibraryFolder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState("all");
+  const [folderFilter, setFolderFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<LibraryItem | null | undefined>(
-      undefined,
-    ),
-    [busy, setBusy] = useState<number | null>(null),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState("");
-  const [source, setSource] = useState<Post | null>(null),
-    [selected, setSelected] = useState(new Set<number>()),
-    [page, setPage] = useState(1);
+    undefined,
+  );
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [source, setSource] = useState<Post | null>(null);
+  const [folderDialog, setFolderDialog] = useState<
+    { folder?: LibraryFolder; name: string } | null
+  >(null);
+  const [deletingFolder, setDeletingFolder] =
+    useState<LibraryFolder | null>(null);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
   const load = useCallback(async () => {
     if (!current) return;
-    const result = await api.library(current.id);
-    setItems(result.items);
+    const [library, folderList] = await Promise.all([
+      api.library(current.id),
+      api.folders(current.id),
+    ]);
+    setItems(library.items);
+    setFolders(folderList.items);
   }, [current?.id]);
+
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
     void load()
-      .catch((reason: Error) => setError(reason.message))
-      .finally(() => setLoading(false));
+      .catch((reason: Error) => {
+        if (active) setError(reason.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [load]);
+
   useEffect(() => {
-    setSelected(new Set());
     setPage(1);
-  }, [filter, query, platform]);
+  }, [filter, folderFilter, query, platform]);
+
   const filtered = useMemo(
     () =>
       items.filter((item) => {
-        if (filter === "active" && item.status === "archived") return false;
+        if (filter === "all" && item.status === "archived") return false;
         if (filter === "archived" && item.status !== "archived") return false;
+        if (!["all", "archived"].includes(filter) && item.status !== filter)
+          return false;
+        if (folderFilter === "none" && item.folderId != null) return false;
         if (
-          !["active", "archived"].includes(filter) &&
-          (filter === "saved"
-            ? !["inbox", "saved"].includes(item.status)
-            : item.status !== filter)
+          folderFilter !== "all" &&
+          folderFilter !== "none" &&
+          item.folderId !== Number(folderFilter)
         )
           return false;
         if (platform && item.platform !== platform) return false;
-        return [item.title, item.angle, item.notes, ...item.tags]
+        return [item.title, item.angle, item.body, item.notes, ...item.tags]
           .join(" ")
           .toLowerCase()
           .includes(query.toLowerCase());
       }),
-    [items, filter, query, platform],
+    [items, filter, folderFilter, platform, query],
   );
-  const patch = async (item: LibraryItem, status: string) => {
-    if (!current) return;
-    setBusy(item.id);
-    setError("");
-    try {
-      await api.updateLibrary(current.id, item.id, { status });
-      await load();
-      setNotice(status === "archived" ? "内容已归档" : "进度已更新");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const bulk = async (status: string) => {
-    if (!current) return;
-    setBusy(-1);
-    setError("");
-    try {
-      const ids = [...selected];
-      const results = await Promise.allSettled(
-        ids.map((id) => api.updateLibrary(current.id, id, { status })),
-      );
-      const failed = ids.filter(
-        (_, index) => results[index]?.status === "rejected",
-      );
-      await load();
-      setSelected(new Set(failed));
-      if (failed.length) setError(failed.length + " 条内容未能更新，请重试");
-      else setNotice("已更新 " + results.length + " 条内容");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const openSource = async (item: LibraryItem) => {
-    if (!current || !item.platform || !item.postId) return;
-    setBusy(item.id);
-    try {
-      const data = await api.content(current.id, item.platform, item.postId);
-      setSource(data.post);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const actions = (item: LibraryItem) => [
-    {
-      label: "编辑内容",
-      icon: <PencilSimpleIcon size={16} />,
-      action: () => setEditing(item),
-    },
-    {
-      label: "交给 Agent 继续创作",
-      icon: <ChatCircleDotsIcon size={16} />,
-      action: () => navigate("/agent?content=" + item.id),
-    },
-    {
-      label: "导出草稿",
-      icon: <DownloadSimpleIcon size={16} />,
-      action: () => exportDraft(item),
-    },
-    ...(item.status === "archived"
-      ? [
-          {
-            label: "恢复到待整理",
-            icon: <ArrowUUpLeftIcon size={16} />,
-            action: () => void patch(item, "saved"),
-          },
-        ]
-      : [
-          {
-            label: "归档",
-            icon: <ArchiveIcon size={16} />,
-            action: () => void patch(item, "archived"),
-          },
-        ]),
-  ];
+  const paged = filtered.slice((page - 1) * 24, page * 24);
+  const folderOf = (item: LibraryItem) =>
+    folders.find((folder) => folder.id === item.folderId);
   const tabs = [
     {
-      id: "active",
+      id: "all",
       label: "全部内容",
       count: items.filter((item) => item.status !== "archived").length,
     },
     ...LIBRARY_STAGES.map((stage) => ({
       ...stage,
-      count: items.filter((item) =>
-        stage.id === "saved"
-          ? ["saved", "inbox"].includes(item.status)
-          : item.status === stage.id,
-      ).length,
+      count: items.filter((item) => item.status === stage.id).length,
     })),
     {
       id: "archived",
@@ -208,14 +314,135 @@ export function LibraryPage({
       count: items.filter((item) => item.status === "archived").length,
     },
   ];
-  useEffect(() => {
-    setPage((value) =>
-      Math.min(value, Math.max(1, Math.ceil(filtered.length / 20))),
+
+  const patch = async (item: LibraryItem, status: LibraryItem["status"]) => {
+    setBusy(item.id);
+    setError("");
+    try {
+      const saved = await api.updateLibrary(item.personaId, item.id, {
+        status,
+        expectedRevision: item.revision,
+      });
+      setItems((prev) =>
+        prev.map((row) => (row.id === saved.id ? saved : row)),
+      );
+      setNotice(status === "archived" ? "内容已归档" : "内容已恢复");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openSource = async (item: LibraryItem) => {
+    if (!item.platform || !item.postId) return;
+    setBusy(item.id);
+    try {
+      const data = await api.content(
+        item.personaId,
+        item.platform,
+        item.postId,
+      );
+      setSource(data.post);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const savedItem = (item: LibraryItem) => {
+    setItems((prev) => {
+      const index = prev.findIndex((row) => row.id === item.id);
+      if (index < 0) return [item, ...prev];
+      return prev.map((row) => (row.id === item.id ? item : row));
+    });
+  };
+
+  const moveToFolder = async (
+    itemId: number,
+    folderId: number | null,
+    folderName = "未分组",
+  ) => {
+    const item = items.find((row) => row.id === itemId);
+    if (!item || item.folderId === folderId) return;
+    setBusy(itemId);
+    setError("");
+    setItems((prev) =>
+      prev.map((row) => (row.id === itemId ? { ...row, folderId } : row)),
     );
-  }, [filtered.length]);
-  const paged = filtered.slice((page - 1) * 20, page * 20);
+    try {
+      const saved = await api.updateLibrary(item.personaId, item.id, {
+        folderId,
+        expectedRevision: item.revision,
+      });
+      setItems((prev) =>
+        prev.map((row) => (row.id === saved.id ? saved : row)),
+      );
+      setFolders((await api.folders(item.personaId)).items);
+      setNotice("已移动到「" + folderName + "」");
+    } catch (reason) {
+      await load().catch(() => undefined);
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+      setDropTarget(null);
+    }
+  };
+
+  const dropOn = (event: DragEvent, folderId: number | null) => {
+    event.preventDefault();
+    const id = Number(event.dataTransfer.getData("text/plain"));
+    const name =
+      folderId == null
+        ? "未分组"
+        : (folders.find((folder) => folder.id === folderId)?.name ?? "文件夹");
+    setDropTarget(null);
+    if (id) void moveToFolder(id, folderId, name);
+  };
+
+  const saveFolder = async () => {
+    if (!current || !folderDialog) return;
+    const name = folderDialog.name.trim();
+    if (!name) return;
+    setFolderBusy(true);
+    setError("");
+    try {
+      if (folderDialog.folder) {
+        await api.updateFolder(current.id, folderDialog.folder.id, { name });
+        setNotice("文件夹已重命名");
+      } else {
+        await api.createFolder(current.id, name);
+        setNotice("文件夹已创建");
+      }
+      setFolderDialog(null);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const removeFolder = async () => {
+    if (!current || !deletingFolder) return;
+    setFolderBusy(true);
+    setError("");
+    try {
+      await api.deleteFolder(current.id, deletingFolder.id);
+      if (folderFilter === String(deletingFolder.id)) setFolderFilter("all");
+      setDeletingFolder(null);
+      setNotice("文件夹已删除，内容已移到未分组");
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   return (
-    <div className="workspace">
+    <div className="workspace library-workspace">
       <Notice message={error} error onClose={() => setError("")} />
       <Notice message={notice} onClose={() => setNotice("")} />
       <div className="workspace-toolbar">
@@ -223,12 +450,12 @@ export function LibraryPage({
           <SearchBox
             value={query}
             onChange={setQuery}
-            placeholder="搜索标题、标签或草稿"
+            placeholder="搜索标题、正文、标签或素材"
           />
           <Select
             aria-label="内容平台"
             value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
+            onChange={(event) => setPlatform(event.target.value)}
           >
             <option value="">全部平台</option>
             {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
@@ -249,277 +476,163 @@ export function LibraryPage({
       </div>
       <div className="workspace-subbar">
         <FilterTabs value={filter} onChange={setFilter} items={tabs} />
-        <div className="ui-view-switch">
-          <IconButton
-            label="列表视图"
-            aria-pressed={view === "list"}
-            onClick={() => setView("list")}
-          >
-            <RowsIcon size={18} />
-          </IconButton>
-          <IconButton
-            label="进度看板"
-            aria-pressed={view === "board"}
-            onClick={() => setView("board")}
-          >
-            <ColumnsIcon size={18} />
-          </IconButton>
-        </div>
       </div>
-      {selected.size ? (
-        <div className="ui-selection-bar">
-          <span>已选择 {selected.size} 项</span>
-          <Select
-            aria-label="批量修改进度"
-            value=""
-            disabled={busy !== null}
-            onChange={(e) => void bulk(e.target.value)}
-          >
-            <option value="" disabled>
-              修改进度
-            </option>
-            {LIBRARY_STAGES.map((stage) => (
-              <option key={stage.id} value={stage.id}>
-                {stage.label}
-              </option>
-            ))}
-            <option value="archived">归档</option>
-          </Select>
+      <div className="library-layout">
+        <aside className="library-folders" aria-label="内容库文件夹">
+          <header>
+            <span>文件夹</span>
+            <IconButton
+              label="新建文件夹"
+              onClick={() => setFolderDialog({ name: "" })}
+              disabled={!current}
+            >
+              <FolderSimplePlusIcon size={17} />
+            </IconButton>
+          </header>
           <button
-            className="ui-text-button"
-            onClick={() => setSelected(new Set())}
+            className={folderFilter === "all" ? "on" : ""}
+            onClick={() => setFolderFilter("all")}
           >
-            取消选择
+            <FolderIcon size={15} weight="fill" />
+            <span>全部内容</span>
+            <b>{items.filter((item) => item.status !== "archived").length}</b>
           </button>
-        </div>
-      ) : null}
-      {loading ? (
-        <div className="ui-table-loading" role="status">
-          加载内容库…
-        </div>
-      ) : !filtered.length ? (
-        <EmptyState
-          title={query ? "没有匹配的内容" : "这里还没有内容"}
-          description="收藏推荐内容，或新建一条记录，逐步补充成自己的作品。"
-          action={<Button onClick={() => setEditing(null)}>新建内容</Button>}
-        />
-      ) : view === "board" && filter !== "archived" ? (
-        <div className="library-board">
-          {LIBRARY_STAGES.filter(
-            (stage) => filter === "active" || filter === stage.id,
-          ).map((stage) => (
-            <section key={stage.id} className="library-column">
-              <header>
-                <span className={"stage-dot stage-" + stage.id} />
-                <strong>{stage.label}</strong>
-                <span>
+          <button
+            className={
+              (folderFilter === "none" ? "on " : "") +
+              (dropTarget === "none" ? "is-drop" : "")
+            }
+            onClick={() => setFolderFilter("none")}
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              setDropTarget("none");
+            }}
+            onDragLeave={() => setDropTarget(null)}
+            onDrop={(event) => dropOn(event, null)}
+          >
+            <FolderIcon size={15} />
+            <span>未分组</span>
+            <b>{items.filter((item) => item.folderId == null).length}</b>
+          </button>
+          {folders.map((folder) => (
+            <div
+              className={
+                "library-folder-row " +
+                (folderFilter === String(folder.id) ? "on " : "") +
+                (dropTarget === String(folder.id) ? "is-drop" : "")
+              }
+              key={folder.id}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget(String(folder.id));
+              }}
+              onDragLeave={() => setDropTarget(null)}
+              onDrop={(event) => dropOn(event, folder.id)}
+            >
+              <button onClick={() => setFolderFilter(String(folder.id))}>
+                <FolderIcon size={15} weight="fill" />
+                <span title={folder.name}>{folder.name}</span>
+                <b>{folder.itemCount}</b>
+              </button>
+              <ActionMenu
+                label={"文件夹操作：" + folder.name}
+                items={[
                   {
-                    filtered.filter((item) =>
-                      stage.id === "saved"
-                        ? ["inbox", "saved"].includes(item.status)
-                        : item.status === stage.id,
-                    ).length
-                  }
-                </span>
-              </header>
-              {filtered
-                .filter((item) =>
-                  stage.id === "saved"
-                    ? ["inbox", "saved"].includes(item.status)
-                    : item.status === stage.id,
-                )
-                .map((item) => (
-                  <Card className="library-board-item" key={item.id}>
-                    <button
-                      className="library-title"
-                      onClick={() => setEditing(item)}
-                    >
-                      {item.title}
-                    </button>
-                    <p>
-                      {item.angle || item.notes.slice(0, 100) || "尚未添加备注"}
-                    </p>
-                    <div className="ui-tags">
-                      {item.tags.slice(0, 3).map((tag) => (
-                        <span key={tag}>{tag}</span>
-                      ))}
-                    </div>
-                    <footer>
-                      <time>{formatDate(item.updatedAt)}</time>
-                      <ActionMenu
-                        items={actions(item)}
-                        label={"操作：" + item.title}
-                      />
-                    </footer>
-                  </Card>
-                ))}
-            </section>
+                    label: "重命名",
+                    icon: <PencilSimpleIcon size={15} />,
+                    action: () =>
+                      setFolderDialog({ folder, name: folder.name }),
+                  },
+                  {
+                    label: "删除文件夹",
+                    icon: <TrashIcon size={15} />,
+                    action: () => setDeletingFolder(folder),
+                    danger: true,
+                  },
+                ]}
+              />
+            </div>
           ))}
-        </div>
-      ) : (
-        <div className="ui-table-wrap library-table">
-          <table className="ui-table">
-            <thead>
-              <tr>
-                <th className="ui-check-cell">
-                  <input
-                    aria-label="选择当前页"
-                    type="checkbox"
-                    checked={
-                      paged.length > 0 &&
-                      paged.every((item) => selected.has(item.id))
-                    }
-                    onChange={(e) =>
-                      setSelected((previous) => {
-                        const next = new Set(previous);
-                        for (const item of paged) {
-                          if (e.target.checked) next.add(item.id);
-                          else next.delete(item.id);
-                        }
-                        return next;
-                      })
-                    }
-                  />
-                </th>
-                <th>内容</th>
-                <th>进度</th>
-                <th>平台</th>
-                <th>标签</th>
-                <th>最近更新</th>
-                <th className="ui-table-actions">操作</th>
-              </tr>
-            </thead>
-            <tbody>
+          {folders.length === 0 ? (
+            <p className="ui-muted library-folder-empty">
+              用文件夹把对标素材、原创选题和已发稿件分开。
+            </p>
+          ) : null}
+        </aside>
+        <div className="library-content">
+          {loading ? (
+            <div className="ui-table-loading" role="status">
+              加载内容库…
+            </div>
+          ) : !filtered.length ? (
+            <EmptyState
+              title={query ? "没有匹配的内容" : "这里还没有内容"}
+              description={
+                query
+                  ? "换个关键词或调整筛选条件。"
+                  : "从每日情报的详情加入内容库，或新建一条自己的选题。"
+              }
+              action={
+                <Button onClick={() => setEditing(null)}>新建内容</Button>
+              }
+            />
+          ) : (
+            <div className="library-card-grid">
               {paged.map((item) => (
-                <tr key={item.id}>
-                  <td className="ui-check-cell">
-                    <input
-                      aria-label={"选择：" + item.title}
-                      type="checkbox"
-                      checked={selected.has(item.id)}
-                      onChange={(e) =>
-                        setSelected((prev) => {
-                          const next = new Set(prev);
-                          if (e.target.checked) next.add(item.id);
-                          else next.delete(item.id);
-                          return next;
-                        })
-                      }
-                    />
-                  </td>
-                  <td className="library-title-cell">
-                    <button
-                      className="library-title"
-                      onClick={() => setEditing(item)}
-                    >
-                      {item.title || "未命名内容"}
-                    </button>
-                    <p>
-                      {item.angle ||
-                        item.notes.slice(0, 70) ||
-                        "添加创作角度与素材"}
-                    </p>
-                  </td>
-                  <td>
-                    <Select
-                      className={"select stage-select stage-" + item.status}
-                      aria-label={"修改进度：" + item.title}
-                      value={item.status === "inbox" ? "saved" : item.status}
-                      disabled={busy === item.id}
-                      onChange={(e) => void patch(item, e.target.value)}
-                    >
-                      {LIBRARY_STAGES.map((stage) => (
-                        <option key={stage.id} value={stage.id}>
-                          {stage.label}
-                        </option>
-                      ))}
-                      {item.status === "archived" ? (
-                        <option value="archived">已归档</option>
-                      ) : null}
-                    </Select>
-                  </td>
-                  <td>
-                    {item.platform ? (
-                      <span className="ui-platform-label">
-                        <PlatformLogo platform={item.platform} />
-                        {PLATFORM_LABELS[item.platform]}
-                      </span>
-                    ) : (
-                      <span className="ui-muted">未指定</span>
-                    )}
-                  </td>
-                  <td>
-                    <div className="ui-tags">
-                      {item.tags.slice(0, 2).map((tag) => (
-                        <span key={tag}>{tag}</span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="ui-muted ui-nowrap">
-                    {formatDate(item.updatedAt)}
-                  </td>
-                  <td>
-                    <div className="ui-actions">
-                      {item.postId ? (
-                        <IconButton
-                          label={"查看来源：" + item.title}
-                          disabled={busy === item.id}
-                          onClick={() => void openSource(item)}
-                        >
-                          <ArrowSquareOutIcon size={17} />
-                        </IconButton>
-                      ) : null}
-                      <IconButton
-                        label={"编辑：" + item.title}
-                        onClick={() => setEditing(item)}
-                      >
-                        <PencilSimpleIcon size={17} />
-                      </IconButton>
-                      <ActionMenu
-                        items={actions(item)}
-                        label={"操作：" + item.title}
-                      />
-                    </div>
-                  </td>
-                </tr>
+                <LibraryCard
+                  key={item.id}
+                  item={item}
+                  folder={folderOf(item)}
+                  busy={busy === item.id}
+                  onEdit={() => setEditing(item)}
+                  onSource={() => void openSource(item)}
+                  onAgent={() => navigate("/agent?content=" + item.id)}
+                  onArchive={() => void patch(item, "archived")}
+                  onRestore={() => void patch(item, "saved")}
+                  onExport={() => exportDraft(item)}
+                />
               ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="workspace-pagination">
-        <span>共 {filtered.length} 条内容</span>
-        {filtered.length > 20 && view === "list" ? (
-          <div className="ui-actions">
-            <Button
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              上一页
-            </Button>
-            <span>
-              {page} / {Math.ceil(filtered.length / 20)}
-            </span>
-            <Button
-              size="sm"
-              disabled={page * 20 >= filtered.length}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              下一页
-            </Button>
+            </div>
+          )}
+          <div className="workspace-pagination">
+            <span>共 {filtered.length} 条内容</span>
+            {filtered.length > 24 ? (
+              <div className="ui-actions">
+                <Button
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((value) => value - 1)}
+                >
+                  上一页
+                </Button>
+                <span>
+                  {page} / {Math.ceil(filtered.length / 24)}
+                </span>
+                <Button
+                  size="sm"
+                  disabled={page * 24 >= filtered.length}
+                  onClick={() => setPage((value) => value + 1)}
+                >
+                  下一页
+                </Button>
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </div>
       </div>
       {editing !== undefined ? (
         <LibraryEditor
           item={editing ?? undefined}
+          folders={folders}
+          defaultFolderId={
+            folderFilter !== "all" && folderFilter !== "none"
+              ? Number(folderFilter)
+              : null
+          }
           onClose={() => setEditing(undefined)}
-          onSaved={() => {
-            setEditing(undefined);
-            void load();
-            setNotice("内容已保存");
-          }}
+          onSaved={savedItem}
         />
       ) : null}
       {source ? (
@@ -528,6 +641,79 @@ export function LibraryPage({
           onClose={() => setSource(null)}
           onSaved={() => void load()}
         />
+      ) : null}
+      {folderDialog ? (
+        <Modal
+          title={folderDialog.folder ? "重命名文件夹" : "新建文件夹"}
+          subtitle="文件夹只作用于当前画像的内容库"
+          onClose={() => {
+            if (!folderBusy) setFolderDialog(null);
+          }}
+        >
+          <FieldGroup>
+            <Field label="文件夹名称">
+              <Input
+                autoFocus
+                maxLength={40}
+                value={folderDialog.name}
+                onChange={(event) =>
+                  setFolderDialog((value) =>
+                    value ? { ...value, name: event.target.value } : value,
+                  )
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void saveFolder();
+                  }
+                }}
+              />
+            </Field>
+            <div className="ui-form-footer">
+              <Button
+                disabled={folderBusy}
+                onClick={() => setFolderDialog(null)}
+              >
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                disabled={folderBusy || !folderDialog.name.trim()}
+                onClick={() => void saveFolder()}
+              >
+                保存
+              </Button>
+            </div>
+          </FieldGroup>
+        </Modal>
+      ) : null}
+      {deletingFolder ? (
+        <Modal
+          title="删除文件夹"
+          subtitle={deletingFolder.name}
+          onClose={() => {
+            if (!folderBusy) setDeletingFolder(null);
+          }}
+        >
+          <p>
+            文件夹里的内容会移到“未分组”，稿件和版本不会删除。
+          </p>
+          <div className="ui-form-footer">
+            <Button
+              disabled={folderBusy}
+              onClick={() => setDeletingFolder(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              disabled={folderBusy}
+              onClick={() => void removeFolder()}
+            >
+              删除文件夹
+            </Button>
+          </div>
+        </Modal>
       ) : null}
     </div>
   );
