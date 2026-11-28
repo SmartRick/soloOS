@@ -85,20 +85,20 @@
 | 发布日历 React 1:1 | 已切换并完成首轮同数据/同视口内容区对照：7 列、cell 105.137×118，`.cal` 位于 x=250、y=87.4；旧页与 React 页一致 |
 | 转化与销售 React 1:1 | 已切换并完成非销售站点对照：4 个指标卡、每日注册/收入柱图、渠道表、按期漏斗和空状态均与旧页一致；销售看板结构已重写，待真实销售数据对照 |
 | 发布档案列表 React 1:1 | 已切换并完成首轮同数据/同视口内容区对照：旧页与 React 页卡片均为 x=250、y=87、350.4×367.85（764px 内容区、14px page padding）；旧页内部 topbar/h1/lead 按新壳规则隐藏，React 页同步省略 |
-| 发布档案详情/复盘 React 1:1 | 预览完成：`#/migration/episode/:id` 已按旧 `vEpisode` 1:1 重写，含平台表、复盘、播放走势、文案、过程记录、截图接口；正式详情仍走旧页面基线，待同步/采流量操作端点迁移后切换 |
+| 发布档案详情/复盘 React 1:1 | 已切换：`/publishing?view=#/ep/:id` 走 React 详情；`取链接、对状态` 接 `POST /api/publish/episodes/:id/sync`，`采这一期的流量` 接 `POST /api/publish/episodes/:id/metrics`，均使用新 `PublishActions` + `PublishDriver` |
 | 系统与集成 React 1:1 | 已切换并完成同数据/同视口对照：健康卡、平台行、B站账号表单、飞书/知识站表单、收入来源、自动任务和最近动态 `innerText` 一致，页面高度同为 `1898px`；配置保存已接新 `PUT /api/publish/settings`，体检/登录/采集/同步动作待执行器迁移 |
 | 手机小组件 React 1:1 | 已切换并完成同数据对照：安装步骤、复制按钮、说明和脚本代码与旧页一致（地址/接口路径按新服务替换）；新增 `/api/publish/widget` 与 `/api/publish/widget/code`，用 `web.widgetToken` 鉴权 |
 | 旧后端删除 | 未开始，等页面和后端契约全部通过 |
 
-### 剩余后端缺口（页面已切换，动作仍是占位）
+### 剩余后端缺口
 
-- 同步：`sync` / `links` 取链接与状态回填、发布时间写回 `publish.json`、`发布记录.json`、`发布素材.md` 回填、定时偏差告警。
-- 采集：`metrics`、`followers`、账号作品采集、失败保留上次数据、粉丝历史补齐。
-- 发布执行：`driver`、专用 Chrome/chrome-shim、插件 `lib/publish.js` 适配器、上传/填写/定时/自动提交、批次与重试、取消与防重。
-- 通知与定时：飞书卡片、日报、复盘提醒、守护进程 5 分钟扫描、头 72 小时加密采样、平台保活、小鹅通销售同步。
-- 页面动作接线：档案详情切换、看板/日历/流量/转化/系统/小组件上的按钮与「迁移中」提示替换为真实动作。
+- 已迁：`driver`、专用 Chrome/chrome-shim 的 direct 模式、插件目录解析、`links`/`checkLogin`、`metrics` 采集器、`followers` 采集器、`sync` 状态回填、粉丝历史补齐。
+- 发布执行：插件 `lib/publish.js` 的上传/填写/定时/自动提交、批次与重试、取消与防重；`plugin` 驱动模式（开发桥）还未迁。
+- 账号作品采集：`publish_account_*` 的采集执行器和多账号 Chrome 轮询；流量页「采集账号流量」仍是占位。
+- 通知与定时：飞书卡片/日报/复盘提醒、守护进程 5 分钟扫描、头 72 小时加密采样、平台保活、小鹅通销售同步。
+- 页面动作：看板销售同步、转化页站点同步、系统页飞书/站点测试仍占位；其余取链接/采流量/采粉丝/体检/登录已接新接口。
 - 真实站点与销售数据验收：当前 demo 只有非销售站点，`vSales` 分支还差真实小鹅通数据对照。
-- 删除旧运行时：`src/*.mjs`、`config.json`、`data/hub.db`、operations worker 与旧 iframe。
+- 新应用已删除 operations worker、`/api/operations/*` 代理、`OriginalOperationsPage` 和旧 iframe；`src/*.mjs`、`config.json`、`data/hub.db` 仍保留为尚未迁完的发布执行逻辑参考，最终一起删除。
 
 ### 首轮对照记录（发布档案列表，2026-11-28）
 

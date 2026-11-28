@@ -24,7 +24,6 @@ import { isOperationsPage, pageForPath } from "./navigation";
 import { Button, Empty } from "./components/ui";
 
 const LazyAgentPage = lazy(() => import("./pages/AgentPage").then((module) => ({ default: module.AgentPage })));
-const OperationsPage = lazy(() => import("./pages/OriginalOperationsPage").then((module) => ({ default: module.OriginalOperationsPage })));
 
 function AppInner() {
   const { current, reload, select } = usePersona();
@@ -34,6 +33,9 @@ function AppInner() {
   const setPage = (next: Page) => navigate(`/${next}`);
   const operationsPage = page ? isOperationsPage(page) : false;
   const publishingView = new URLSearchParams(location.search).get("view");
+  const episodeViewId = publishingView?.startsWith("#/ep/")
+    ? decodeURIComponent(publishingView.slice("#/ep/".length))
+    : null;
   const episodePreviewId = location.pathname.startsWith("/migration/episode/")
     ? decodeURIComponent(location.pathname.slice("/migration/episode/".length))
     : null;
@@ -43,16 +45,7 @@ function AppInner() {
   const nativeTraffic = page === "traffic";
   const nativeConvert = page === "convert";
   const shellPage = episodePreviewId ? "publishing" : page;
-  const nativePublishing = page === "publishing" && !publishingView;
-  const nativeOperations =
-    Boolean(episodePreviewId) ||
-    nativeSystem ||
-    nativeWidget ||
-    nativeBoard ||
-    nativeTraffic ||
-    nativeConvert ||
-    nativePublishing ||
-    page === "calendar";
+  const nativePublishing = page === "publishing";
   const [health, setHealth] = useState<Health | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formPersona, setFormPersona] = useState<Persona | null>(null);
@@ -92,7 +85,12 @@ function AppInner() {
         {page === "library" ? <LibraryPage key={current?.id} onNavigate={setPage} /> : null}
         {page === "archive" ? <ArchivePage /> : null}
         {page === "tasks" ? <TasksPage key={current?.id} /> : null}
-        {nativePublishing ? <OperationsArchivePage /> : null}
+        {nativePublishing && !episodeViewId ? (
+          <OperationsArchivePage />
+        ) : null}
+        {nativePublishing && episodeViewId ? (
+          <OperationsEpisodePage id={episodeViewId} />
+        ) : null}
         {page === "calendar" ? <OperationsCalendarPage /> : null}
         {episodePreviewId ? (
           <OperationsEpisodePage id={episodePreviewId} />
@@ -103,7 +101,6 @@ function AppInner() {
         {nativeSystem ? <OperationsSystemPage /> : null}
         {nativeWidget ? <OperationsWidgetPage /> : null}
         {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
-        {page && operationsPage && !nativeOperations ? <Suspense fallback={<div className="skeleton" />}><OperationsPage page={page} /></Suspense> : null}
         {!page && !episodePreviewId ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
       </AppShell>
 

@@ -37,17 +37,15 @@ Hash 路由支持刷新、书签和浏览器前进/后退。原页面的详情�
 
 ## 原页面和样式复用
 
-原 `board.html`、`pages.html`、`mt.js`、`mt.css` 目前作为迁移期基线，在 `OriginalOperationsPage` 中组合为内嵌文档。原模板、样式和脚本是后续 React 1:1 重写的唯一参照，继续使用原页面的图表、动画、表格、筛选、日历、详情、复盘、配置表单及业务处理器。
+原 `board.html`、`pages.html`、`mt.js`、`mt.css` 作为迁移期视觉基线保留；发布与运营页面已经全部用 React 重写，不再内嵌 iframe。React 页面通过 `LegacyShadow` 把原 `tokens.css` / `mt.css` 注入 shadow root，class、DOM 结构、图表和交互按旧页 1:1 复刻；旧模板和脚本只作为对照依据，不再被新运行时加载。
 
-**最终目标不是长期内嵌旧页面：** 发布与运营页面要在新版用 React 逐页重写，但必须与旧页面视觉、字体、圆角、间距、图表和交互 1:1 一致；不允许重新设计。每页在同数据、同视口截图对比通过后再切换路由，详见 [operations-migration.md](operations-migration.md)。
-
-适配层只处理 API/图片路径、内外导航同步和重复标题/顶栏。原 CSS 完整内联，原响应式规则保留；窄屏内嵌时约束封面宽度，防止其按 SVG 原始尺寸撑开页面。图片按二进制传输。`src/web/tokens.css` 是从原 CSS 原样提取的配色、阴影、圆角和平台色，新页面共用这些变量。原麦田 Logo 与平台图标作为资源复用。
+**旧页面不是长期运行时：** 每页都已用同数据、同视口截图与 DOM 几何对照验收，详见 [operations-migration.md](operations-migration.md)。新页面共用原 CSS 变量、麦田 Logo 和平台图标；图片仍按二进制传输。
 
 工作台不再显示「演示数据 · 独立数据库」「演示账号与内容」、刷新或「完整视图」工具栏。`/legacy/*` 独立旧网页入口已移除，开发和构建服务均返回 404。保留原模板/CSS/交互，不等于保留一个独立旧网页入口。
 
 新增依赖：Phosphor Icons 提供 SVG 图标；React Router 提供路由；Radix Dialog 提供弹窗焦点管理、Esc 关闭和可访问语义；Fastify Static 提供构建产物访问。Agent 和原页面资源分别按需加载。已移除重写过程中引入、现在不再使用的 Recharts。
 
-发布业务通过只提供数据和动作的本机进程接入 `/api/operations/*`，该进程不提供独立 HTML 页面，不启动守护进程或登录/采集浏览器。访问口令、原登录会话、Cloudflare Access 与来源校验仍由原处理器执行。转发使用 Node HTTP 保留浏览器 Host（Node fetch 会替换为内部端口），确保正常同源表单和小组件公开地址正确。
+发布业务已由新 `packages/publish` + `/api/publish/*` 提供数据和动作：档案、看板、流量、转化、系统、小组件读取 `publish_*` 表；取链接、采流量、采粉丝、体检、登录通过 `PublishActions` + `PublishDriver` 驱动专用 Chrome。旧的 `/api/operations/*` worker/iframe 代理已从新应用移除，旧 `src/` 只保留为尚未迁完的发布执行逻辑参考。
 
 ## 画像与 Agent 对话
 
@@ -92,7 +90,7 @@ pnpm test:legacy
 
 新增 components.json 与源码组件目录 components/ui，采用 Radix 版 shadcn/ui。Button、Card、Dialog、Field/Input/Textarea/NativeSelect、DropdownMenu、Tooltip、ToggleGroup、Alert、Empty、Badge 与 Skeleton 通过官方 CLI 引入，再映射到原麦田设计变量。卡片直接使用原 --r、--shadow、--shadow-h；按钮采用原胶囊形态；主要文字使用原中性灰，页面背景复用原浅蓝/浅粉氛围。
 
-Tailwind 只加载主题与工具样式，不引入全局 Preflight。保留原 --accent 的品牌蓝和 --sidebar 的宽度语义，使用 @theme 映射 shadcn 语义颜色，避免预设主题覆盖原变量。原运营 iframe 的模板与 CSS 未修改。
+Tailwind 只加载主题与工具样式，不引入全局 Preflight。保留原 --accent 的品牌蓝和 --sidebar 的宽度语义，使用 @theme 映射 shadcn 语义颜色，避免预设主题覆盖原变量。发布运营页面共享原 `mt.css` 变量，但全部在 React 中渲染，不再有 iframe。
 
 详情、表单与确认使用居中 Dialog；删除原 ui-drawer 侧滑样式和调用参数。宽弹窗最大 960px，正文内部滚动，手机保留视口边距；画像详情桌面采用双列，手机为单列。可用 Esc 关闭，焦点交回触发位置。
 

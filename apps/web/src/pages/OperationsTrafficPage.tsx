@@ -84,6 +84,8 @@ function AccountTraffic({
   gainN,
   page,
   setPage,
+  onFollowers,
+  busy,
 }: {
   data: LegacyPublishTraffic;
   PN: Record<string, string>;
@@ -91,6 +93,8 @@ function AccountTraffic({
   gainN: (platform: string, days: number) => number | null;
   page: number;
   setPage: (page: number) => void;
+  onFollowers: () => void;
+  busy: boolean;
 }) {
   const traffic = data.accountTraffic;
   if (!traffic) return null;
@@ -141,9 +145,8 @@ function AccountTraffic({
         <button
           type="button"
           className="btn"
-          onClick={() =>
-            window.alert("采集执行器迁移中，当前只展示数据。")
-          }
+          disabled={busy}
+          onClick={onFollowers}
         >
           采集粉丝
         </button>
@@ -362,6 +365,8 @@ export function OperationsTrafficPage() {
   const [pickId, setPickId] = useState<string | null>(null);
   const [source, setSource] = useState<"projects" | "account">("projects");
   const [accountPage, setAccountPage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -375,6 +380,46 @@ export function OperationsTrafficPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const runMetrics = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishCollectMetrics();
+      await load();
+      setNotice(
+        `已采 ${result.collected} 个平台，播放 ${result.total}。\n${result.lines.join("\n")}`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runFollowers = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishCollectFollowers();
+      await load();
+      setNotice(
+        Object.entries(result)
+          .map(([platform, value]) =>
+            typeof value === "object" && value
+              ? `${platform}：${(value as { total?: number }).total ?? "–"}`
+              : `${platform}：${String(value)}`,
+          )
+          .join("\n") || "没有可采集的平台。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const PN = useMemo(() => {
     const names = { ...LEGACY_PLATFORM_NAMES };
@@ -466,6 +511,19 @@ export function OperationsTrafficPage() {
     return (
       <LegacyShadow>
         <div className="page">
+          {notice ? (
+            <div
+              className="empty"
+              style={{
+                minHeight: 0,
+                padding: "8px 0",
+                whiteSpace: "pre-line",
+              }}
+            >
+              {notice}
+            </div>
+          ) : null}
+          {error ? <div className="error-box">{error}</div> : null}
           {sources}
           <AccountTraffic
             data={data}
@@ -474,6 +532,8 @@ export function OperationsTrafficPage() {
             gainN={gainN}
             page={accountPage}
             setPage={setAccountPage}
+            onFollowers={() => void runFollowers()}
+            busy={busy}
           />
         </div>
       </LegacyShadow>
@@ -489,12 +549,17 @@ export function OperationsTrafficPage() {
           <button
             type="button"
             className="btn pri"
-            onClick={() =>
-              window.alert("采集执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={() => void runMetrics()}
           >
             现在采一次
           </button>
+          {notice ? (
+            <div className="empty" style={{ whiteSpace: "pre-line" }}>
+              {notice}
+            </div>
+          ) : null}
+          {error ? <div className="error-box">{error}</div> : null}
         </div>
       </LegacyShadow>
     );
@@ -556,6 +621,15 @@ export function OperationsTrafficPage() {
   return (
     <LegacyShadow>
       <div className="page">
+        {notice ? (
+          <div
+            className="empty"
+            style={{ minHeight: 0, padding: "8px 0", whiteSpace: "pre-line" }}
+          >
+            {notice}
+          </div>
+        ) : null}
+        {error ? <div className="error-box">{error}</div> : null}
         {sources}
         <div className="grid g4">
           <div className="panel tile">
@@ -807,18 +881,16 @@ export function OperationsTrafficPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              window.alert("采集执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={() => void runMetrics()}
           >
             现在采一次流量
           </button>
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              window.alert("采集执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={() => void runFollowers()}
           >
             现在采一次粉丝
           </button>

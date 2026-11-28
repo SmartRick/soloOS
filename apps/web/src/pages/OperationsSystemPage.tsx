@@ -65,11 +65,13 @@ function platformSummary(
 function PlatformRow({
   platform,
   onToggle,
-  onAlert,
+  onDoctor,
+  onLogin,
 }: {
   platform: LegacyPublishSystem["health"]["platforms"][number];
   onToggle: (platform: string, enabled: boolean) => void;
-  onAlert: (message: string) => void;
+  onDoctor: (platform: string) => void;
+  onLogin: (platform: string) => void;
 }) {
   const [style, icon, state] = platform.disabled
     ? ["off", "–", "已停用"]
@@ -103,16 +105,14 @@ function PlatformRow({
           <button
             type="button"
             className="btn"
-            onClick={() => onAlert(`检查${platform.name}：执行器迁移中。`)}
+            onClick={() => onDoctor(platform.id)}
           >
             检查
           </button>
           <button
             type="button"
             className="btn pl-login"
-            onClick={() =>
-              onAlert(`${login} · ${platform.name}：执行器迁移中。`)
-            }
+            onClick={() => onLogin(platform.id)}
           >
             {login}
           </button>
@@ -262,6 +262,109 @@ export function OperationsSystemPage() {
     window.alert(message);
   };
 
+  const runDoctor = async (platforms?: string[]) => {
+    setError("");
+    setNotice("正在检查平台登录…");
+    try {
+      const result = await api.publishDoctor(platforms);
+      await load();
+      const entries = Object.entries(result);
+      setNotice(
+        entries.length
+          ? entries
+              .map(
+                ([platform, value]) =>
+                  `${platform}：${value.ok ? "已登录" : value.reason || "未登录"}`,
+              )
+              .join("\n")
+          : "没有可检查的平台。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const runLogin = async (platforms?: string[]) => {
+    setError("");
+    setNotice("正在打开登录页…");
+    try {
+      await api.publishLogin(platforms);
+      setNotice("登录页已打开，请在这台电脑上扫码。");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const runSync = async (episodeId: string) => {
+    setError("");
+    setNotice("正在取链接和对状态…");
+    try {
+      const result = await api.publishSyncEpisode(episodeId);
+      await load();
+      setNotice(
+        result.changed
+          ? `已更新链接和状态。\n${result.table}`
+          : "链接和状态没有变化。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const runMetrics = async (episodeId: string) => {
+    setError("");
+    setNotice("正在采集这一期的流量…");
+    try {
+      const result = await api.publishCollectEpisodeMetrics(episodeId);
+      await load();
+      setNotice(
+        result.collected
+          ? `已采 ${result.collected} 个平台，播放 ${result.total}。\n${result.lines.join("\n")}`
+          : "没有已发布且可采集的平台。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const runFeishuTest = async () => {
+    setError("");
+    setNotice("正在测试飞书…");
+    try {
+      const result = await api.publishTestFeishu(
+        feishuWebhook.trim() || undefined,
+      );
+      await load();
+      setNotice(
+        result.ok
+          ? "飞书测试发送成功。"
+          : `飞书测试失败：${result.error || "未知错误"}`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const runFollowers = async () => {
+    setError("");
+    setNotice("正在采集粉丝…");
+    try {
+      const result = await api.publishCollectFollowers();
+      await load();
+      setNotice(
+        Object.entries(result)
+          .map(([platform, value]) =>
+            typeof value === "object" && value
+              ? `${platform}：${(value as { total?: number }).total ?? "–"}`
+              : `${platform}：${String(value)}`,
+          )
+          .join("\n") || "没有可采集的平台。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   if (error && !data)
     return (
       <LegacyShadow>
@@ -325,7 +428,14 @@ export function OperationsSystemPage() {
     <LegacyShadow>
       <div className="page">
         {notice ? (
-          <div className="empty" style={{ minHeight: 0, padding: "8px 0" }}>
+          <div
+            className="empty"
+            style={{
+              minHeight: 0,
+              padding: "8px 0",
+              whiteSpace: "pre-line",
+            }}
+          >
             {notice}
           </div>
         ) : null}
@@ -370,14 +480,14 @@ export function OperationsSystemPage() {
             <button
               type="button"
               className="btn pri"
-              onClick={() => alertAction("全部检查：执行器迁移中。")}
+              onClick={() => void runDoctor()}
             >
               全部检查
             </button>
             <button
               type="button"
               className="btn"
-              onClick={() => alertAction("打开全部登录页：执行器迁移中。")}
+              onClick={() => void runLogin()}
             >
               打开全部登录页
             </button>
@@ -385,9 +495,7 @@ export function OperationsSystemPage() {
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  alertAction(`取「${current.nick}」的链接：执行器迁移中。`)
-                }
+                onClick={() => void runSync(current.id)}
               >
                 取「{current.nick}」的链接
               </button>
@@ -395,14 +503,16 @@ export function OperationsSystemPage() {
             <button
               type="button"
               className="btn"
-              onClick={() => alertAction("采流量：执行器迁移中。")}
+              onClick={() =>
+                current ? void runMetrics(current.id) : undefined
+              }
             >
               采流量
             </button>
             <button
               type="button"
               className="btn"
-              onClick={() => alertAction("采粉丝：执行器迁移中。")}
+              onClick={() => void runFollowers()}
             >
               采粉丝
             </button>
@@ -412,7 +522,8 @@ export function OperationsSystemPage() {
               key={platform.id}
               platform={platform}
               onToggle={togglePlatform}
-              onAlert={alertAction}
+              onDoctor={(id) => void runDoctor([id])}
+              onLogin={(id) => void runLogin([id])}
             />
           ))}
         </div>
@@ -533,7 +644,7 @@ export function OperationsSystemPage() {
               <button
                 type="button"
                 className="btn pri"
-                onClick={() => alertAction("飞书测试：执行器迁移中。")}
+                onClick={() => void runFeishuTest()}
               >
                 测试发送
               </button>

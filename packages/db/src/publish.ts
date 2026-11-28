@@ -575,7 +575,13 @@ export class PublishRepository {
     result: {
       total: number;
       todayNet?: number | null;
-      history?: Array<{ day: string; total?: number | null; net?: number | null }>;
+      history?: Array<{
+        day: string;
+        total?: number | null;
+        net?: number | null;
+        gain?: number | null;
+        loss?: number | null;
+      }>;
     },
   ): number {
     const day = new Intl.DateTimeFormat("sv-SE", {
@@ -605,16 +611,24 @@ export class PublishRepository {
         return next;
       });
     }
+    const source = this.db.prepare(
+      "SELECT source FROM publish_followers WHERE day=? AND platform=?",
+    );
     let saved = 0;
     for (const row of history) {
       if (row.total == null) continue;
+      if (
+        (source.get(row.day, platform) as Row | undefined)?.source ===
+        "live"
+      )
+        continue;
       upsert.run(
         row.day,
         platform,
         row.total,
-        row.net ?? null,
-        null,
-        "history",
+        row.gain ?? (row.net != null && row.net > 0 ? row.net : null),
+        row.loss ?? null,
+        "backfill",
         now,
       );
       saved++;

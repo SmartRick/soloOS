@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { migrateLegacyPublishData } from "@maitian/publish";
+import {
+  migrateLegacyPublishData,
+  testFeishu,
+} from "@maitian/publish";
 import { REPO_ROOT } from "../config.js";
 import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
@@ -12,6 +15,19 @@ const episodeParams = z.object({ id: z.string().min(1) });
 const coverQuery = z.object({ k: z.string().max(40).default("") });
 const shotQuery = z.object({ p: z.string().min(1).max(40) });
 const widgetQuery = z.object({ t: z.string().max(200).optional() });
+const syncBody = z.object({
+  platforms: z.array(z.string().min(1).max(40)).max(20).optional(),
+});
+const followerBody = z.object({
+  only: z.array(z.string().min(1).max(40)).max(20).optional(),
+  skip: z.array(z.string().min(1).max(40)).max(20).optional(),
+});
+const platformBody = z.object({
+  platforms: z.array(z.string().min(1).max(40)).max(20).optional(),
+});
+const feishuTestBody = z.object({
+  webhook: z.string().max(2000).optional(),
+});
 const widgetGuideQuery = z.object({
   base: z.string().url().max(2000).optional(),
 });
@@ -173,6 +189,54 @@ export function registerPublishRoutes(
   app.get("/api/publish/legacy/system", async () =>
     ctx.publishLegacy.system(),
   );
+
+  app.post("/api/publish/episodes/:id/sync", async (request) => {
+    const { id } = parse(episodeParams, request.params);
+    const body = parse(syncBody, request.body ?? {});
+    return ctx.publishActions.syncEpisode(id, body.platforms);
+  });
+
+  app.post("/api/publish/episodes/:id/metrics", async (request) => {
+    const { id } = parse(episodeParams, request.params);
+    return ctx.publishActions.collectMetrics(id);
+  });
+
+  app.post("/api/publish/metrics", async () =>
+    ctx.publishActions.collectAllMetrics(),
+  );
+
+  app.post("/api/publish/followers", async (request) => {
+    const body = parse(followerBody, request.body ?? {});
+    return ctx.publishActions.collectFollowers(body.only, body.skip);
+  });
+
+  app.post("/api/publish/doctor", async (request) => {
+    const body = parse(platformBody, request.body ?? {});
+    return ctx.publishActions.checkPlatforms(body.platforms ?? []);
+  });
+
+  app.post("/api/publish/login", async (request) => {
+    const body = parse(platformBody, request.body ?? {});
+    await ctx.publishActions.openLogin(body.platforms ?? []);
+    return { ok: true };
+  });
+
+  app.post("/api/publish/integrations/feishu/test", async (request) => {
+    const body = parse(feishuTestBody, request.body ?? {});
+    const webhook =
+      body.webhook?.trim() ||
+      ctx.publishConfig.get().feishuWebhook ||
+      "";
+    const result = await testFeishu(webhook);
+    ctx.publishRepo.setMeta(
+      "integrations.feishu.lastTest",
+      JSON.stringify({
+        ...result,
+        ts: new Date().toISOString(),
+      }),
+    );
+    return result;
+  });
 
   app.get("/api/publish/legacy/episodes/:id", async (request) => {
     const { id } = parse(episodeParams, request.params);

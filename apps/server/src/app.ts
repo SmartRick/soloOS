@@ -14,7 +14,6 @@ import { registerLibraryRoutes } from "./routes/library.js";
 import { registerAgentRoutes } from "./routes/agent.js";
 import { registerIntelRoutes } from "./routes/intel.js";
 import { registerMediaRoutes } from "./routes/media.js";
-import { registerOperations } from "./operations.js";
 import { REPO_ROOT } from "./config.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerContentRoutes } from "./routes/content.js";
@@ -66,8 +65,6 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerScheduleRoutes(app, ctx);
   registerPublishRoutes(app, ctx);
   registerMcpRoute(app, ctx);
-  await registerOperations(app, { demo: ctx.config.demo });
-
   const webDist = path.join(REPO_ROOT, "apps", "web", "dist");
   if (fs.existsSync(path.join(webDist, "index.html"))) {
     await app.register(fastifyStatic, { root: webDist, prefix: "/" });

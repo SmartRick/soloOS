@@ -221,8 +221,44 @@ export function OperationsEpisodePage({ id }: { id: string }) {
     }
   };
 
-  const runLegacyAction = (label: string) => {
-    setNotice(`${label}：发布执行器迁移中，当前只展示数据。`);
+  const runSync = async () => {
+    if (!episode) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishSyncEpisode(episode.id);
+      await load();
+      setNotice(
+        result.changed
+          ? `已更新链接和状态。\n${result.table}`
+          : "链接和状态没有变化。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runMetrics = async () => {
+    if (!episode) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.publishCollectEpisodeMetrics(episode.id);
+      await load();
+      setNotice(
+        result.collected
+          ? `已采 ${result.collected} 个平台，播放 ${result.total}。\n${result.lines.join("\n")}`
+          : "没有已发布且可采集的平台。",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -239,7 +275,14 @@ export function OperationsEpisodePage({ id }: { id: string }) {
         ) : (
           <>
             {notice ? (
-              <div className="empty" style={{ minHeight: 0, padding: "8px 0" }}>
+              <div
+                className="empty"
+                style={{
+                  minHeight: 0,
+                  padding: "8px 0",
+                  whiteSpace: "pre-line",
+                }}
+              >
                 {notice}
               </div>
             ) : null}
@@ -344,14 +387,16 @@ export function OperationsEpisodePage({ id }: { id: string }) {
                   <button
                     type="button"
                     className="btn pri"
-                    onClick={() => runLegacyAction("取链接、对状态")}
+                    disabled={busy}
+                    onClick={() => void runSync()}
                   >
                     取链接、对状态
                   </button>
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => runLegacyAction("采这一期的流量")}
+                    disabled={busy}
+                    onClick={() => void runMetrics()}
                   >
                     采这一期的流量
                   </button>

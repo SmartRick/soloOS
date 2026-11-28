@@ -7,6 +7,7 @@ import {
 import { DataXClient, MediaArchive } from "@maitian/datax";
 import { createCoreServices, type CoreServices } from "@maitian/core";
 import {
+  PublishActions,
   PublishConfigService,
   PublishLegacyService,
   PublishService,
@@ -25,6 +26,7 @@ export interface AppContext {
   core: CoreServices;
   publish: PublishService;
   publishLegacy: PublishLegacyService;
+  publishActions: PublishActions;
   publishConfig: PublishConfigService;
   publishRepo: PublishRepository;
   agent: AgentService;
@@ -58,6 +60,7 @@ export function createContext(config: AppConfig): AppContext {
   });
   const publish = new PublishService(publishRepo, publishConfig);
   const publishLegacy = new PublishLegacyService(publishRepo, publishConfig);
+  const publishActions = new PublishActions(publishRepo, publishConfig);
   const agent = new AgentService(config.agent, core, core.agentRuns);
   const jobRunner = new JobRunner(core.jobs, core);
   core.cancelJob = (id) => jobRunner.cancel(id);
@@ -70,6 +73,7 @@ export function createContext(config: AppConfig): AppContext {
     core,
     publish,
     publishLegacy,
+    publishActions,
     publishConfig,
     publishRepo,
     agent,

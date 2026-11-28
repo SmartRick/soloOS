@@ -894,6 +894,47 @@ export const api = {
     request<LegacyPublishConvert>("/api/publish/legacy/convert"),
   publishLegacySystem: () =>
     request<LegacyPublishSystem>("/api/publish/legacy/system"),
+  publishSyncEpisode: (id: string, platforms?: string[]) =>
+    request<{
+      changed: boolean;
+      results: Record<string, unknown>;
+      table: string;
+    }>(`/api/publish/episodes/${encodeURIComponent(id)}/sync`, {
+      method: "POST",
+      body: JSON.stringify({ platforms }),
+    }),
+  publishCollectEpisodeMetrics: (id: string) =>
+    request<{ total: number; lines: string[]; collected: number }>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
+      { method: "POST" },
+    ),
+  publishCollectMetrics: () =>
+    request<{
+      episodes: number;
+      collected: number;
+      total: number;
+      lines: string[];
+    }>("/api/publish/metrics", { method: "POST" }),
+  publishCollectFollowers: (only?: string[], skip?: string[]) =>
+    request<Record<string, unknown>>("/api/publish/followers", {
+      method: "POST",
+      body: JSON.stringify({ only, skip }),
+    }),
+  publishTestFeishu: (webhook?: string) =>
+    request<{ ok: boolean; error?: string }>(
+      "/api/publish/integrations/feishu/test",
+      { method: "POST", body: JSON.stringify({ webhook }) },
+    ),
+  publishDoctor: (platforms?: string[]) =>
+    request<Record<string, { ok: boolean; reason?: string }>>(
+      "/api/publish/doctor",
+      { method: "POST", body: JSON.stringify({ platforms }) },
+    ),
+  publishLogin: (platforms?: string[]) =>
+    request<{ ok: boolean }>("/api/publish/login", {
+      method: "POST",
+      body: JSON.stringify({ platforms }),
+    }),
   publishLegacyWidget: (base: string) =>
     request<LegacyPublishWidgetGuide>(
       `/api/publish/legacy/widget?base=${encodeURIComponent(base)}`,
