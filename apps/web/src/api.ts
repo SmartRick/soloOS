@@ -908,6 +908,13 @@ export const api = {
       `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
       { method: "POST" },
     ),
+  publishSyncSales: () =>
+    request<{
+      days: number;
+      today: string;
+      orders: number;
+      error: string;
+    }>("/api/publish/sales/sync", { method: "POST" }),
   publishSyncSite: () =>
     request<{
       days: number;

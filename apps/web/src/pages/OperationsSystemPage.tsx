@@ -359,6 +359,22 @@ export function OperationsSystemPage() {
     }
   };
 
+  const runSalesSync = async () => {
+    setError("");
+    setNotice("正在同步小鹅通销售数据…");
+    try {
+      const result = await api.publishSyncSales();
+      await load();
+      setNotice(
+        `已同步 ${result.days} 天历史、${result.orders} 个最近订单。${
+          result.error ? `\n${result.error}` : ""
+        }`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const runFollowers = async () => {
     setError("");
     setNotice("正在采集粉丝…");
@@ -858,7 +874,11 @@ export function OperationsSystemPage() {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => void runSyncSite()}
+                  onClick={() =>
+                    data.siteSalesOnly
+                      ? void runSalesSync()
+                      : void runSyncSite()
+                  }
                 >
                   同步{data.siteName || "知识站"}数据
                 </button>

@@ -656,6 +656,143 @@ export class PublishRepository {
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapFollower);
   }
 
+  private assertSiteShop(shopName: string): void {
+    const bound = this.getMeta("siteShopName");
+    const count = this.db
+      .prepare("SELECT COUNT(*) c FROM publish_site_daily")
+      .get() as Row;
+    if (
+      !shopName ||
+      (bound && bound !== shopName) ||
+      (!bound && Number(count.c ?? 0) > 0)
+    )
+      throw new Error(
+        "销售数据库店铺不一致，请使用独立数据库，原数据未改动",
+      );
+  }
+
+  saveXiaoeDays(
+    rows: Array<{
+      day: string;
+      orders: number;
+      revenue: number;
+      refund: number;
+      paidUsers: number;
+      visitors: number;
+    }>,
+    shopName: string,
+  ): void {
+    this.assertSiteShop(shopName);
+    const upsert = this.db.prepare(
+      `INSERT INTO publish_site_daily
+        (day,reg,vip,orders,revenue,refund,paid_users,visitors)
+       VALUES (?,NULL,NULL,?,?,?,?,?)
+       ON CONFLICT(day) DO UPDATE SET
+        reg=NULL,vip=NULL,orders=excluded.orders,revenue=excluded.revenue,
+        refund=excluded.refund,paid_users=excluded.paid_users,visitors=excluded.visitors`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows)
+        upsert.run(
+          row.day,
+          row.orders,
+          row.revenue,
+          row.refund,
+          row.paidUsers,
+          row.visitors,
+        );
+      this.setMeta("siteSyncedAt", nowIso());
+      this.setMeta("siteSyncedDay", rows.at(-1)?.day ?? "");
+      this.setMeta("siteCampaigns", "off");
+      this.setMeta("siteShopName", shopName);
+      this.setMeta("siteError", "");
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  saveXiaoeLive(
+    row: {
+      day: string;
+      orders: number;
+      revenue: number;
+      refund: number | null;
+      paidUsers: number;
+      visitors: number;
+    },
+    orders: Array<{
+      id: string;
+      title: string;
+      amount: number;
+      status: string;
+      time: string;
+      kind: string;
+    }> | null,
+    shopName: string,
+    { ordersError = "" }: { ordersError?: string } = {},
+  ): void {
+    this.assertSiteShop(shopName);
+    const at = nowIso();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO publish_site_daily
+            (day,reg,vip,orders,revenue,refund,paid_users,visitors)
+           VALUES (?,NULL,NULL,?,?,?,?,?)
+           ON CONFLICT(day) DO UPDATE SET
+            reg=NULL,vip=NULL,orders=excluded.orders,revenue=excluded.revenue,
+            refund=excluded.refund,paid_users=excluded.paid_users,visitors=excluded.visitors`,
+        )
+        .run(
+          row.day,
+          row.orders,
+          row.revenue,
+          row.refund,
+          row.paidUsers,
+          row.visitors,
+        );
+      if (orders !== null) {
+        this.db.exec("DELETE FROM publish_site_orders");
+        const insert = this.db.prepare(
+          `INSERT INTO publish_site_orders
+            (id,title,amount,status,time,kind)
+           VALUES (?,?,?,?,?,?)`,
+        );
+        for (const order of orders)
+          insert.run(
+            order.id,
+            order.title,
+            order.amount,
+            order.status,
+            order.time,
+            order.kind,
+          );
+        this.setMeta("siteOrdersSyncedAt", at);
+        this.setMeta("siteOrdersError", "");
+      } else {
+        this.setMeta(
+          "siteOrdersError",
+          String(ordersError || "订单暂未读取成功")
+            .replace(/[\u0000-\u001f\u007f]/g, " ")
+            .slice(0, 200),
+        );
+      }
+      this.setMeta("siteShopName", shopName);
+      this.setMeta("siteLiveSyncedAt", at);
+      this.setMeta("siteSyncedAt", at);
+      this.setMeta("siteSyncedDay", row.day);
+      this.setMeta("siteError", "");
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   saveSiteDays(
     rows: Array<{
       day: string;

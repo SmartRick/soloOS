@@ -7,10 +7,13 @@ const ctx = createContext(config);
 const app = await createApp(ctx);
 ctx.jobRunner.start();
 ctx.scheduler.start();
+if (process.env.MAITIAN_PUBLISH_DAEMON !== "0")
+  ctx.publishDaemon.start();
 
 const shutdown = async (signal: string) => {
   app.log.info(`received ${signal}, shutting down`);
   ctx.scheduler.stop();
+  ctx.publishDaemon.stop();
   ctx.jobRunner.stop();
   await app.close();
   ctx.db.close();

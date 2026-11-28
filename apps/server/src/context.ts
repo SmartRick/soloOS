@@ -9,6 +9,7 @@ import { createCoreServices, type CoreServices } from "@maitian/core";
 import {
   PublishActions,
   PublishConfigService,
+  PublishDaemon,
   PublishLegacyService,
   PublishService,
 } from "@maitian/publish";
@@ -27,6 +28,7 @@ export interface AppContext {
   publish: PublishService;
   publishLegacy: PublishLegacyService;
   publishActions: PublishActions;
+  publishDaemon: PublishDaemon;
   publishConfig: PublishConfigService;
   publishRepo: PublishRepository;
   agent: AgentService;
@@ -61,6 +63,11 @@ export function createContext(config: AppConfig): AppContext {
   const publish = new PublishService(publishRepo, publishConfig);
   const publishLegacy = new PublishLegacyService(publishRepo, publishConfig);
   const publishActions = new PublishActions(publishRepo, publishConfig);
+  const publishDaemon = new PublishDaemon(
+    publishRepo,
+    publishConfig,
+    publishActions,
+  );
   const agent = new AgentService(config.agent, core, core.agentRuns);
   const jobRunner = new JobRunner(core.jobs, core);
   core.cancelJob = (id) => jobRunner.cancel(id);
@@ -74,6 +81,7 @@ export function createContext(config: AppConfig): AppContext {
     publish,
     publishLegacy,
     publishActions,
+    publishDaemon,
     publishConfig,
     publishRepo,
     agent,

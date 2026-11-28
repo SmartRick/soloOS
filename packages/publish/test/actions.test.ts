@@ -5,6 +5,7 @@ import path from "node:path";
 import { PublishRepository, openDatabase } from "@maitian/db";
 import { PublishActions } from "../src/actions.js";
 import { PublishConfigService } from "../src/config.js";
+import { PublishDaemon } from "../src/daemon.js";
 
 let dir: string | undefined;
 
@@ -61,5 +62,20 @@ it("returns empty batches without touching Chrome", async () => {
     repo.acquireAccountLock("other", Date.now() + 60000),
   ).toThrow("正在进行");
   repo.releaseAccountLock("owner");
+  const daemon = new PublishDaemon(repo, config, actions);
+  await expect(daemon.tick()).resolves.toBeUndefined();
+  const project = path.join(dir, "project");
+  fs.mkdirSync(project);
+  fs.writeFileSync(
+    path.join(project, "publish.json"),
+    JSON.stringify({
+      id: "run-test",
+      name: "动作测试",
+      platforms: { bilibili: { title: "测试" } },
+    }),
+  );
+  await expect(actions.publishEpisode(project)).rejects.toThrow(
+    "发布助手",
+  );
   db.close();
 });

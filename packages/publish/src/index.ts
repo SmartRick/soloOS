@@ -1,6 +1,7 @@
 export * from "./accounts.js";
 export * from "./actions.js";
 export * from "./config.js";
+export * from "./daemon.js";
 export * from "./driver.js";
 export * from "./feishu.js";
 export * from "./followers.js";

@@ -1352,12 +1352,22 @@ function SalesChart({
   );
 }
 
-function SalesDashboard({ model }: { model: BoardModel }) {
+function SalesDashboard({
+  model,
+  onSync,
+  busy,
+}: {
+  model: BoardModel;
+  onSync: () => void;
+  busy: boolean;
+}) {
   const sales = model.data.site.sales;
   if (!sales) return <SalesStrip model={model} />;
-  const busy = model.data.actions.some(
-    (action) => action.type === "board" && !action.done,
-  );
+  const syncBusy =
+    busy ||
+    model.data.actions.some(
+      (action) => action.type === "board" && !action.done,
+    );
   return (
     <section
       className="panel sales-dashboard"
@@ -1372,9 +1382,10 @@ function SalesDashboard({ model }: { model: BoardModel }) {
             className="btn"
             data-sales-sync
             aria-label="同步小鹅通数据"
-            disabled={busy}
+            disabled={syncBusy}
+            onClick={onSync}
           >
-            {busy ? "同步中…" : "同步"}
+            {syncBusy ? "同步中…" : "同步"}
           </button>
           <a href="#/convert">销售详情 ›</a>
         </div>
@@ -1601,6 +1612,7 @@ export function OperationsBoardPage() {
   const [slideId, setSlideId] = useState<string | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [salesBusy, setSalesBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -1625,6 +1637,19 @@ export function OperationsBoardPage() {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const runSalesSync = async () => {
+    setSalesBusy(true);
+    setError("");
+    try {
+      await api.publishSyncSales();
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSalesBusy(false);
+    }
+  };
 
   const model = useMemo(
     () => (data ? buildBoard(data, slideId, pageId) : null),
@@ -1737,7 +1762,11 @@ export function OperationsBoardPage() {
             ))}
           </div>
           {model.data.siteSalesOnly ? (
-            <SalesDashboard model={model} />
+            <SalesDashboard
+              model={model}
+              onSync={() => void runSalesSync()}
+              busy={salesBusy}
+            />
           ) : (
             <SalesStrip model={model} />
           )}

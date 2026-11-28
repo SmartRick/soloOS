@@ -209,9 +209,13 @@ function SalesOrders({
 function SalesView({
   data,
   PN,
+  onSync,
+  busy,
 }: {
   data: LegacyPublishConvert;
   PN: Record<string, string>;
+  onSync: () => void;
+  busy: boolean;
 }) {
   const sales = data.site.sales;
   const days = data.site.days;
@@ -224,9 +228,8 @@ function SalesView({
       <button
         type="button"
         className="btn pri"
-        onClick={() =>
-          window.alert("同步执行器迁移中，当前只展示数据。")
-        }
+        disabled={busy}
+        onClick={onSync}
       >
         同步{PN.zsz}数据
       </button>
@@ -243,9 +246,8 @@ function SalesView({
             <button
               type="button"
               className="btn pri"
-              onClick={() =>
-                window.alert("同步执行器迁移中，当前只展示数据。")
-              }
+              disabled={busy}
+              onClick={onSync}
             >
               同步{PN.zsz}数据
             </button>
@@ -358,9 +360,8 @@ function SalesView({
           <button
             type="button"
             className="btn pri"
-            onClick={() =>
-              window.alert("同步执行器迁移中，当前只展示数据。")
-            }
+            disabled={busy}
+            onClick={onSync}
           >
             同步{PN.zsz}数据
           </button>
@@ -497,6 +498,26 @@ export function OperationsConvertPage() {
     }
   };
 
+  const runSalesSync = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("正在同步小鹅通销售数据…");
+    try {
+      const result = await api.publishSyncSales();
+      await load();
+      setNotice(
+        `已同步 ${result.days} 天历史、${result.orders} 个最近订单。${
+          result.error ? `\n${result.error}` : ""
+        }`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setNotice("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const PN = useMemo(() => {
     const names = { ...LEGACY_PLATFORM_NAMES };
     if (data?.siteOn && data.siteName) names.zsz = data.siteName;
@@ -529,7 +550,12 @@ export function OperationsConvertPage() {
     return (
       <LegacyShadow>
         <div className="page">
-          <SalesView data={data} PN={PN} />
+          <SalesView
+            data={data}
+            PN={PN}
+            onSync={() => void runSalesSync()}
+            busy={busy}
+          />
         </div>
       </LegacyShadow>
     );

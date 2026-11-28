@@ -28,6 +28,12 @@ const platformBody = z.object({
 const feishuTestBody = z.object({
   webhook: z.string().max(2000).optional(),
 });
+const runBody = z.object({
+  dir: z.string().min(1).max(4000),
+  only: z.array(z.string().min(1).max(40)).max(20).nullable().optional(),
+  force: z.boolean().optional(),
+  now: z.boolean().optional(),
+});
 const widgetGuideQuery = z.object({
   base: z.string().url().max(2000).optional(),
 });
@@ -204,6 +210,19 @@ export function registerPublishRoutes(
   app.post("/api/publish/metrics", async () =>
     ctx.publishActions.collectAllMetrics(),
   );
+
+  app.post("/api/publish/run", async (request) => {
+    const body = parse(runBody, request.body ?? {});
+    return ctx.publishActions.publishEpisode(body.dir, {
+      only: body.only,
+      force: body.force,
+      now: body.now,
+    });
+  });
+
+  app.post("/api/publish/sales/sync", async () => {
+    return ctx.publishActions.syncSales();
+  });
 
   app.post("/api/publish/site/sync", async () =>
     ctx.publishActions.syncSite(),

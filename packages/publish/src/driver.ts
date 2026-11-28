@@ -97,6 +97,61 @@ export class PublishDriver {
     });
   }
 
+  async runBatch(
+    project: { dir: string; data: unknown },
+    batch: string[],
+    onState: (state: any) => void,
+    onStall?: () => void,
+  ): Promise<any[]> {
+    return this.run(async () => {
+      const loaded = await this.load();
+      const available = batch.filter(
+        (id) => loaded.pub.ADAPTERS?.[id],
+      );
+      const missing = batch.filter(
+        (id) => !loaded.pub.ADAPTERS?.[id],
+      );
+      const gone = missing.map((id) => ({
+        id,
+        status: "异常",
+        logs: [
+          {
+            kind: "err",
+            msg: `发布助手不支持 ${id}，先升级助手`,
+          },
+        ],
+      }));
+      for (const state of gone) onState(state);
+      if (!available.length) return gone;
+      const states = await loaded.pub.run(project, {
+        rootPath: this.settings.rootPath,
+        platforms: available,
+        onChange: (state: any) => onState(state),
+        shouldStop: () => false,
+      });
+      return [...Object.values(states), ...gone];
+    });
+  }
+
+  async adoptTabs(re: RegExp): Promise<number[]> {
+    return this.run(async () => {
+      await this.load();
+      return shim.adoptTargets(re);
+    });
+  }
+
+  screenshot(tabId: number): Promise<Buffer> {
+    return this.run(async () => {
+      const loaded = await this.load();
+      const result = await loaded.cdp.send(
+        tabId,
+        "Page.captureScreenshot",
+        { format: "jpeg", quality: 70 },
+      );
+      return Buffer.from(result.data, "base64");
+    });
+  }
+
   async links(
     project: { dir: string; data: unknown },
     ids: string[],

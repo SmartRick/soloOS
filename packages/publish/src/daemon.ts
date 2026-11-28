@@ -1,0 +1,253 @@
+import type { PublishRepository } from "@maitian/db";
+import type { PublishActions } from "./actions.js";
+import type { PublishConfigService } from "./config.js";
+import { notify } from "./feishu.js";
+import { pluginInfo } from "./plugin.js";
+
+const MIN = 60000;
+
+const NAMES: Record<string, string> = {
+  bilibili: "B站",
+  douyin: "抖音",
+  xhs: "小红书",
+  channels: "视频号",
+  wechat: "公众号",
+  youtube: "YouTube",
+  x: "X",
+  instagram: "Instagram",
+  threads: "Threads",
+  zsz: "知识站",
+};
+
+export class PublishDaemon {
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private readonly repo: PublishRepository,
+    private readonly config: PublishConfigService,
+    private readonly actions: PublishActions,
+  ) {}
+
+  start(intervalMs = 5 * MIN): void {
+    if (this.timer) return;
+    const run = () => {
+      void this.tick().catch((error) => {
+        console.error(
+          "发布守护循环出错：",
+          error instanceof Error ? error.message : error,
+        );
+      });
+    };
+    run();
+    this.timer = setInterval(run, intervalMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  private every(key: string, ms: number): boolean {
+    const last = Number(this.repo.getMeta(key) || 0);
+    if (Date.now() - last < ms) return false;
+    this.repo.setMeta(key, String(Date.now()));
+    return true;
+  }
+
+  async tick(): Promise<void> {
+    const settings = this.config.get();
+    if (!pluginInfo(settings).dir) return;
+    const now = Date.now();
+    const day = new Date().toLocaleDateString("zh-CN");
+    if (
+      settings.site?.salesOnly &&
+      this.every("siteSalesAttempt", 10 * MIN)
+    ) {
+      await this.actions
+        .syncSales({
+          history:
+            this.repo.getMeta("siteHistoryDay") !== day,
+        })
+        .catch((error) => {
+          console.error(
+            "小鹅通销售同步出错：",
+            error instanceof Error ? error.message : error,
+          );
+        });
+    }
+    const episodes = this.repo
+      .episodes()
+      .filter(
+        (episode) =>
+          now - Date.parse(episode.createdAt) < 14 * 864e5,
+      );
+
+    for (const episode of episodes) {
+      const tasks = this.repo
+        .getTasks(episode.id)
+        .filter(
+          (task) =>
+            task.platform !== "zsz" ||
+            (settings.site &&
+              settings.site.enabled !== false &&
+              !settings.site.salesOnly),
+        );
+      if (!tasks.length) continue;
+      const schedule = episode.schedule
+        ? Date.parse(episode.schedule)
+        : 0;
+      const waiting = tasks.filter(
+        (task) => task.state === "awaiting_user",
+      );
+      if (
+        waiting.length &&
+        this.every(`remind:${episode.id}`, 20 * MIN)
+      ) {
+        const changed = await this.actions
+          .syncEpisode(
+            episode.id,
+            waiting.map((task) => task.platform),
+            { quiet: true },
+          )
+          .catch(() => ({ changed: false }));
+        const still = this.repo
+          .getTasks(episode.id)
+          .filter((task) => task.state === "awaiting_user");
+        if (still.length && !changed.changed)
+          await notify(
+            settings,
+            `⏰ ${episode.name}\n还在等你点发布：${still
+              .map((task) => NAMES[task.platform] ?? task.platform)
+              .join("、")}${
+              schedule
+                ? `\n定时时间 ${episode.schedule!.replace("T", " ").slice(0, 16)}`
+                : ""
+            }`,
+          );
+      }
+
+      const unsettled = tasks.filter(
+        (task) =>
+          task.state === "scheduled" ||
+          (task.state === "published" &&
+            !task.url &&
+            task.platform !== "channels"),
+      );
+      if (
+        unsettled.length &&
+        (!schedule || now > schedule + 5 * MIN) &&
+        now < (schedule || Date.parse(episode.createdAt)) + 24 * 3600e3 &&
+        this.every(`sync:${episode.id}`, 30 * MIN)
+      ) {
+        await this.actions
+          .syncEpisode(
+            episode.id,
+            unsettled.map((task) => task.platform),
+            { quiet: true },
+          )
+          .catch((error) => {
+            console.error(
+              "守护进程 sync 出错：",
+              error instanceof Error ? error.message : error,
+            );
+          });
+        const left = this.repo
+          .getTasks(episode.id)
+          .filter((task) => task.state === "scheduled");
+        if (!left.length && !this.repo.getMeta(`done:${episode.id}`)) {
+          this.repo.setMeta(`done:${episode.id}`, "1");
+          await notify(
+            settings,
+            `🎉 ${episode.name}\n全部平台已发布`,
+          );
+        }
+      }
+
+      const publishedAt = Date.parse(
+        episode.schedule ?? episode.createdAt,
+      );
+      if (
+        now > publishedAt + 30 * MIN &&
+        now < publishedAt + 72 * 3600e3 &&
+        this.repo
+          .getTasks(episode.id)
+          .some((task) => task.state === "published") &&
+        this.every(
+          `sample:${episode.id}`,
+          (settings.sampleHours || 6) * 60 * MIN,
+        )
+      ) {
+        await this.actions
+          .collectMetrics(episode.id, { notifyReport: false })
+          .catch((error) => {
+            console.error(
+              "加密采样出错：",
+              error instanceof Error ? error.message : error,
+            );
+          });
+      }
+    }
+
+    for (const platform of settings.keepAlive ?? []) {
+      if ((settings.disabled ?? []).includes(platform)) continue;
+      if (
+        !this.every(
+          `keep:${platform}`,
+          (settings.keepAliveMinutes || 60) * MIN,
+        )
+      )
+        continue;
+      await this.actions
+        .checkKeepAlive([platform])
+        .catch((error) => {
+          console.error(
+            "登录保活出错：",
+            error instanceof Error ? error.message : error,
+          );
+        });
+    }
+
+    if (
+      new Date().getHours() >= 10 &&
+      this.repo.getMeta("metricsDay") !== day
+    ) {
+      this.repo.setMeta("metricsDay", day);
+      await this.actions.collectAllMetrics().catch((error) => {
+        console.error(
+          "流量采集出错：",
+          error instanceof Error ? error.message : error,
+        );
+      });
+    }
+
+    if (
+      new Date().getHours() >= 9 &&
+      this.repo.getMeta("doctorDay") !== day
+    ) {
+      this.repo.setMeta("doctorDay", day);
+      const result = await this.actions
+        .checkPlatforms([])
+        .catch(() => null);
+      if (result) {
+        const bad = Object.entries(result).filter(
+          ([, value]) => !value.ok,
+        );
+        if (bad.length)
+          await notify(
+            settings,
+            `🩺 发布中控体检\n${Object.entries(result)
+              .map(
+                ([platform, value]) =>
+                  `${NAMES[platform] ?? platform}：${
+                    value.ok
+                      ? "✅ 已登录"
+                      : `❌ ${value.reason ?? "未登录"}`
+                  }`,
+              )
+              .join("\n")}`,
+          );
+      }
+    }
+  }
+}
