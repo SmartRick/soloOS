@@ -151,12 +151,16 @@ export class DataXArchiveRepository {
       );
   }
 
-  listCalls(options: { capability?: string; query?: string; limit?: number; offset?: number } = {}): DataXCallRow[] {
+  listCalls(options: { capability?: string; status?: string; query?: string; limit?: number; offset?: number } = {}): DataXCallRow[] {
     const params: Array<string | number> = [];
     const where: string[] = [];
     if (options.capability) {
       where.push("capability = ?");
       params.push(options.capability);
+    }
+    if (options.status && ["ok", "error", "running"].includes(options.status)) {
+      where.push("status = ?");
+      params.push(options.status);
     }
     if (options.query) {
       where.push("(capability LIKE ? OR params_json LIKE ? OR response_json LIKE ?)");
@@ -168,6 +172,34 @@ export class DataXArchiveRepository {
     sql += " ORDER BY id DESC LIMIT ? OFFSET ?";
     params.push(options.limit ?? 50, options.offset ?? 0);
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapCall);
+  }
+
+  deleteCall(id: number): DataXCallRow | null {
+    const existing = this.getCall(id);
+    if (!existing) return null;
+    this.db.prepare("DELETE FROM datax_calls WHERE id=?").run(id);
+    return existing;
+  }
+
+  purgeCallsBefore(cutoffIso: string): DataXCallRow[] {
+    const rows = (
+      this.db
+        .prepare("SELECT * FROM datax_calls WHERE started_at < ? AND status != 'running'")
+        .all(cutoffIso) as Row[]
+    ).map(mapCall);
+    if (rows.length) {
+      this.db
+        .prepare("DELETE FROM datax_calls WHERE started_at < ? AND status != 'running'")
+        .run(cutoffIso);
+    }
+    return rows;
+  }
+
+  deleteMedia(id: number): MediaAssetRow | null {
+    const existing = this.getMedia(id);
+    if (!existing) return null;
+    this.db.prepare("DELETE FROM media_assets WHERE id=?").run(id);
+    return existing;
   }
 
   getCall(id: number): DataXCallRow | null {
@@ -281,7 +313,7 @@ export class DataXArchiveRepository {
     return row ? mapMedia(row) : null;
   }
 
-  listMedia(options: { platform?: string; postId?: string; limit?: number } = {}): MediaAssetRow[] {
+  listMedia(options: { platform?: string; postId?: string; limit?: number; offset?: number } = {}): MediaAssetRow[] {
     const params: Array<string | number> = [];
     const where: string[] = [];
     if (options.platform) {
@@ -294,8 +326,8 @@ export class DataXArchiveRepository {
     }
     let sql = "SELECT * FROM media_assets";
     if (where.length) sql += ` WHERE ${where.join(" AND ")}`;
-    sql += " ORDER BY id DESC LIMIT ?";
-    params.push(options.limit ?? 100);
+    sql += " ORDER BY id DESC LIMIT ? OFFSET ?";
+    params.push(options.limit ?? 100, options.offset ?? 0);
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapMedia);
   }
 }

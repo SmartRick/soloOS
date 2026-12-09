@@ -114,7 +114,11 @@ export class ScheduleRepository {
   listEnabled(): PersonaSchedule[] {
     return (
       this.db
-        .prepare("SELECT * FROM persona_schedules WHERE enabled=1")
+        .prepare(
+          `SELECT s.* FROM persona_schedules s
+             JOIN personas p ON p.id = s.persona_id
+            WHERE s.enabled = 1 AND p.status = 'active'`,
+        )
         .all() as Row[]
     ).map(mapSchedule);
   }

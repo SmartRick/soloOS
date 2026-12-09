@@ -129,6 +129,16 @@ export class RecommendationRepository {
     }
   }
 
+  ignoredKeys(personaId: string): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT platform, post_id FROM recommendations
+          WHERE persona_id=? AND status='ignored'`,
+      )
+      .all(personaId) as Array<{ platform?: string; post_id?: string }>;
+    return new Set(rows.map((row) => `${row.platform}:${row.post_id}`));
+  }
+
   list(personaId: string, day?: string): RecommendationWithPost[] {
     const targetDay =
       day ??

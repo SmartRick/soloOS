@@ -19,11 +19,23 @@ export class ConversationRepository {
     this.db.prepare("INSERT INTO conversations(id,persona_id,title,created_at,updated_at) VALUES (?,?,'新对话',?,?)").run(id, personaId, now, now);
     return this.get(id)!;
   }
-  save(id: string, messages: ConversationMessage[], revision: number): Conversation | null {
+  save(id: string, messages: ConversationMessage[], revision: number, customTitle?: string): Conversation | null {
+    const current = this.db.prepare("SELECT title, title_locked FROM conversations WHERE id=? AND deleted_at IS NULL").get(id) as { title?: string; title_locked?: number } | undefined;
+    if (!current) return null;
+    const cleanedCustom = typeof customTitle === "string" ? customTitle.trim().slice(0, 60) : "";
     const first = messages.find((message) => message.role === "user");
-    const title = first?.content.trim().replace(/\s+/g, " ").slice(0, 36) || "新对话";
-    const result = this.db.prepare("UPDATE conversations SET messages_json=?,title=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND deleted_at IS NULL")
-      .run(JSON.stringify(messages), title, nowIso(), id, revision);
+    const autoTitle = first?.content.trim().replace(/\s+/g, " ").slice(0, 36) || "新对话";
+    const locked = cleanedCustom ? 1 : Number(current.title_locked ?? 0);
+    const title = cleanedCustom || (locked ? asString(current.title, autoTitle) : autoTitle);
+    const result = this.db.prepare("UPDATE conversations SET messages_json=?,title=?,title_locked=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND deleted_at IS NULL")
+      .run(JSON.stringify(messages), title, locked, nowIso(), id, revision);
+    return result.changes ? this.get(id) : null;
+  }
+  rename(id: string, title: string): Conversation | null {
+    const cleaned = title.trim().slice(0, 60);
+    if (!cleaned) return null;
+    const result = this.db.prepare("UPDATE conversations SET title=?,title_locked=1,revision=revision+1,updated_at=? WHERE id=? AND deleted_at IS NULL")
+      .run(cleaned, nowIso(), id);
     return result.changes ? this.get(id) : null;
   }
   remove(id: string): void { this.db.prepare("UPDATE conversations SET deleted_at=? WHERE id=?").run(nowIso(), id); }

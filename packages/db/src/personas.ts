@@ -155,6 +155,13 @@ export class PersonaRepository {
     this.db.prepare("UPDATE personas SET status='archived', updated_at=? WHERE id=?").run(nowIso(), id);
   }
 
+  restore(id: string): Persona | null {
+    const existing = this.get(id);
+    if (!existing) return null;
+    this.db.prepare("UPDATE personas SET status='active', updated_at=? WHERE id=?").run(nowIso(), id);
+    return this.get(id);
+  }
+
   private replaceKeywords(personaId: string, keywords: PersonaKeyword[]): void {
     this.db.prepare("DELETE FROM persona_keywords WHERE persona_id = ?").run(personaId);
     const insert = this.db.prepare(

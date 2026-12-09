@@ -5,6 +5,7 @@ import type {
   LibraryStatus,
   LibraryVersion,
   Platform,
+  PublishPlatform,
 } from "@maitian/shared";
 import {
   asNumber,
@@ -44,6 +45,7 @@ function mapItem(row: Row): LibraryItem {
     body: asString(row.body),
     notes: asString(row.notes),
     tags: parseJson<string[]>(row.tags, []),
+    targetPlatforms: parseJson<PublishPlatform[]>(row.target_platforms, []),
     platform:
       row.platform == null
         ? null
@@ -90,7 +92,12 @@ function mapVersion(row: Row): LibraryVersion {
 export class LibraryRepository {
   constructor(private readonly db: DB) {}
 
-  create(input: LibraryItemInput & { coverUrl?: string }): LibraryItem {
+  create(
+    input: Omit<LibraryItemInput, "targetPlatforms"> & {
+      targetPlatforms?: PublishPlatform[];
+      coverUrl?: string;
+    },
+  ): LibraryItem {
     if (input.platform && input.postId) {
       const existing = this.findBySource(
         input.personaId,
@@ -105,8 +112,8 @@ export class LibraryRepository {
     const result = this.db
       .prepare(
         `INSERT INTO library_items
-          (persona_id, kind, status, title, angle, body, notes, tags, platform, post_id, folder_id, cover_url, revision, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          (persona_id, kind, status, title, angle, body, notes, tags, target_platforms, platform, post_id, folder_id, cover_url, revision, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.personaId,
@@ -117,6 +124,7 @@ export class LibraryRepository {
         input.body,
         input.notes,
         JSON.stringify(input.tags),
+        JSON.stringify(input.targetPlatforms ?? []),
         input.platform ?? null,
         input.postId ?? null,
         folderId,
@@ -159,7 +167,8 @@ export class LibraryRepository {
       body?: string;
       notes?: string;
       tags?: string[];
-      episodeId?: string;
+      targetPlatforms?: PublishPlatform[];
+      episodeId?: string | null;
       platform?: Platform | null;
       folderId?: number | null;
       coverUrl?: string;
@@ -192,7 +201,8 @@ export class LibraryRepository {
            kind=CASE WHEN ? IN ('scripting','used') THEN 'topic' ELSE kind END,
            status=COALESCE(?,status), title=COALESCE(?,title), angle=COALESCE(?,angle),
            body=COALESCE(?,body), notes=COALESCE(?,notes), tags=COALESCE(?,tags),
-           episode_id=COALESCE(?,episode_id),
+           target_platforms=CASE WHEN ? THEN ? ELSE target_platforms END,
+           episode_id=CASE WHEN ? THEN ? ELSE episode_id END,
            platform=CASE WHEN ? THEN ? ELSE platform END,
            folder_id=CASE WHEN ? THEN ? ELSE folder_id END,
            cover_url=CASE WHEN ? THEN ? ELSE cover_url END,
@@ -207,6 +217,11 @@ export class LibraryRepository {
         patch.body ?? null,
         patch.notes ?? null,
         patch.tags ? JSON.stringify(patch.tags) : null,
+        patch.targetPlatforms !== undefined ? 1 : 0,
+        patch.targetPlatforms !== undefined
+          ? JSON.stringify(patch.targetPlatforms)
+          : null,
+        patch.episodeId !== undefined ? 1 : 0,
         patch.episodeId ?? null,
         patch.platform !== undefined && row.post_id == null ? 1 : 0,
         patch.platform ?? null,
@@ -236,6 +251,19 @@ export class LibraryRepository {
       .prepare("SELECT * FROM library_items WHERE id=?")
       .get(id) as Row | undefined;
     return row ? mapItem(row) : null;
+  }
+
+  delete(id: number): boolean {
+    const info = this.db
+      .prepare("DELETE FROM library_items WHERE id=?")
+      .run(id);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  clearEpisodeLink(episodeId: string): void {
+    this.db
+      .prepare("UPDATE library_items SET episode_id=NULL WHERE episode_id=?")
+      .run(episodeId);
   }
 
   findBySource(
@@ -292,7 +320,7 @@ export class LibraryRepository {
     return (
       this.db
         .prepare(
-          `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id) AS item_count
+          `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id AND i.status <> 'archived') AS item_count
            FROM library_folders f WHERE f.persona_id=? ORDER BY f.name`,
         )
         .all(personaId) as Row[]
@@ -302,7 +330,7 @@ export class LibraryRepository {
   getFolder(id: number): LibraryFolder | null {
     const row = this.db
       .prepare(
-        `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id) AS item_count
+        `SELECT f.*, (SELECT COUNT(*) FROM library_items i WHERE i.folder_id=f.id AND i.status <> 'archived') AS item_count
          FROM library_folders f WHERE f.id=?`,
       )
       .get(id) as Row | undefined;

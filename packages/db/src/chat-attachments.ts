@@ -59,12 +59,24 @@ export class ChatAttachmentRepository {
     return row ? map(row) : null;
   }
 
-  findByHash(conversationId: string, sha256: string): ChatAttachment | null {
-    const row = this.db
-      .prepare(
-        "SELECT * FROM chat_attachments WHERE conversation_id=? AND sha256=? LIMIT 1",
-      )
-      .get(conversationId, sha256) as Row | undefined;
+  findByHash(
+    conversationId: string,
+    sha256: string,
+    personaId?: string,
+  ): ChatAttachment | null {
+    const row = (
+      personaId
+        ? this.db
+            .prepare(
+              "SELECT * FROM chat_attachments WHERE persona_id=? AND conversation_id=? AND sha256=? LIMIT 1",
+            )
+            .get(personaId, conversationId, sha256)
+        : this.db
+            .prepare(
+              "SELECT * FROM chat_attachments WHERE conversation_id=? AND sha256=? LIMIT 1",
+            )
+            .get(conversationId, sha256)
+    ) as Row | undefined;
     return row ? map(row) : null;
   }
 
@@ -94,6 +106,64 @@ export class ChatAttachmentRepository {
         )
         .all(personaId, Math.min(Math.max(limit, 1), 500)) as Row[]
     ).map(map);
+  }
+
+  findOrphans(personaId: string): ChatAttachment[] {
+    const attachments = (
+      this.db
+        .prepare(
+          "SELECT * FROM chat_attachments WHERE persona_id=? ORDER BY created_at DESC",
+        )
+        .all(personaId) as Row[]
+    ).map(map);
+    if (!attachments.length) return [];
+    const activeRows = this.db
+      .prepare(
+        "SELECT id, messages_json FROM conversations WHERE persona_id=? AND deleted_at IS NULL",
+      )
+      .all(personaId) as Row[];
+    const messagesByConv = new Map<string, string>();
+    for (const row of activeRows) {
+      messagesByConv.set(asString(row.id), asString(row.messages_json));
+    }
+    const libraryTexts: string[] = [];
+    const itemRows = this.db
+      .prepare(
+        "SELECT body, notes, cover_url FROM library_items WHERE persona_id=?",
+      )
+      .all(personaId) as Row[];
+    for (const row of itemRows) {
+      libraryTexts.push(
+        asString(row.body),
+        asString(row.notes),
+        asString(row.cover_url),
+      );
+    }
+    const versionRows = this.db
+      .prepare(
+        `SELECT v.body, v.notes FROM library_item_versions v
+         JOIN library_items i ON i.id = v.item_id
+         WHERE i.persona_id=?`,
+      )
+      .all(personaId) as Row[];
+    for (const row of versionRows) {
+      libraryTexts.push(asString(row.body), asString(row.notes));
+    }
+    const proposalRows = this.db
+      .prepare(
+        "SELECT patch_json FROM library_proposals WHERE persona_id=? AND status='pending'",
+      )
+      .all(personaId) as Row[];
+    for (const row of proposalRows) {
+      libraryTexts.push(asString(row.patch_json));
+    }
+    return attachments.filter((att) => {
+      if (libraryTexts.some((text) => text.includes(att.id))) return false;
+      if (att.conversationId === "library") return true;
+      const messages = messagesByConv.get(att.conversationId);
+      if (messages === undefined) return true;
+      return !messages.includes(att.id);
+    });
   }
 
   remove(id: string): void {

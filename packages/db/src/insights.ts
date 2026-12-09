@@ -55,6 +55,46 @@ export class InsightRepository {
     return mapInsight(this.db.prepare("SELECT * FROM insights WHERE id=?").get(Number(result.lastInsertRowid)) as Row);
   }
 
+  get(id: number): Insight | null {
+    const row = this.db
+      .prepare("SELECT * FROM insights WHERE id=?")
+      .get(id) as Row | undefined;
+    return row ? mapInsight(row) : null;
+  }
+
+  update(
+    id: number,
+    patch: {
+      kind?: string;
+      statement?: string;
+      evidence?: Record<string, unknown>;
+      confidence?: number | null;
+      source?: string;
+    },
+  ): Insight | null {
+    const existing = this.get(id);
+    if (!existing) return null;
+    this.db
+      .prepare(
+        `UPDATE insights SET kind=?, statement=?, evidence_json=?, confidence=?, source=?, last_seen_at=? WHERE id=?`,
+      )
+      .run(
+        patch.kind ?? existing.kind,
+        patch.statement ?? existing.statement,
+        JSON.stringify(patch.evidence ?? existing.evidence),
+        patch.confidence === undefined ? existing.confidence : patch.confidence,
+        patch.source ?? existing.source,
+        nowIso(),
+        id,
+      );
+    return this.get(id);
+  }
+
+  delete(id: number): boolean {
+    const result = this.db.prepare("DELETE FROM insights WHERE id=?").run(id);
+    return result.changes > 0;
+  }
+
   list(personaId: string, limit = 50): Insight[] {
     return (
       this.db

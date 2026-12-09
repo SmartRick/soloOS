@@ -643,4 +643,50 @@ CREATE TABLE IF NOT EXISTS publish_account_traffic_lock (
   until INTEGER
 );
 ` },
+  {
+    version: 10,
+    name: "publish-archive-notes",
+    sql: `
+CREATE TABLE IF NOT EXISTS publish_archive_notes (
+  episode_id TEXT PRIMARY KEY,
+  edits TEXT NOT NULL,
+  FOREIGN KEY (episode_id) REFERENCES publish_episodes(id) ON DELETE CASCADE
+);
+
+DROP TABLE IF EXISTS publish_board_records;
+`,
+  },
+  {
+    version: 11,
+    name: "library-target-platforms",
+    sql: `
+ALTER TABLE library_items ADD COLUMN target_platforms TEXT NOT NULL DEFAULT '[]';
+`,
+  },
+  {
+    version: 12,
+    name: "remove-publish-site-and-zsz",
+    sql: `
+DROP TABLE IF EXISTS publish_site_daily;
+DROP TABLE IF EXISTS publish_site_orders;
+DROP TABLE IF EXISTS publish_site_campaigns;
+DROP TABLE IF EXISTS publish_site_channels;
+DELETE FROM publish_tasks WHERE platform = 'zsz';
+DELETE FROM publish_metrics WHERE platform = 'zsz';
+DELETE FROM publish_samples WHERE platform = 'zsz';
+DELETE FROM publish_followers WHERE platform = 'zsz';
+`,
+  },
+  {
+    version: 13,
+    name: "agent-run-usage-and-conversation-title",
+    sql: `
+ALTER TABLE agent_runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_runs ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_runs ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_runs ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];

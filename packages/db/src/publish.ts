@@ -78,36 +78,6 @@ export interface PublishSnapshot {
   project: Record<string, unknown>;
 }
 
-export interface PublishSiteDay {
-  day: string;
-  reg: number | null;
-  vip: number | null;
-  orders: number | null;
-  revenue: number | null;
-  refund: number | null;
-  paidUsers: number | null;
-  visitors: number | null;
-}
-
-export interface PublishSiteOrder {
-  id: string;
-  title: string;
-  amount: number | null;
-  status: string;
-  time: string | null;
-  kind: string | null;
-}
-
-export interface PublishSiteChannel {
-  source: string;
-  label: string;
-  reg: number | null;
-  vip: number | null;
-  orders: number | null;
-  revenue: number | null;
-  updatedAt: string;
-}
-
 export interface PublishAccountVideo {
   platform: string;
   id: string;
@@ -204,9 +174,31 @@ function mapLog(row: Row): PublishLog {
 export class PublishRepository {
   constructor(private readonly db: DB) {}
 
-  /** Raw handle for the one-off legacy data migrator. */
   get database(): DB {
     return this.db;
+  }
+
+  runImmediate<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback failure when not inside a transaction.
+      }
+      throw error;
+    }
+  }
+
+  deleteEpisode(id: string): boolean {
+    const info = this.db
+      .prepare("DELETE FROM publish_episodes WHERE id=?")
+      .run(id);
+    return Number(info.changes ?? 0) > 0;
   }
 
   upsertEpisode(input: {
@@ -460,41 +452,6 @@ export class PublishRepository {
     return row ? mapFollower(row) : null;
   }
 
-  siteCampaign(name: string) {
-    const row = this.db
-      .prepare("SELECT * FROM publish_site_campaigns WHERE campaign=?")
-      .get(name) as Row | undefined;
-    if (!row) return null;
-    return {
-      campaign: asString(row.campaign),
-      sources: asString(row.sources),
-      reg: asNumber(row.reg),
-      vip: asNumber(row.vip),
-      orders: asNumber(row.orders),
-      revenue: asNumber(row.revenue),
-      updatedAt: asString(row.updated_at),
-    };
-  }
-
-  siteSum(fromDay: string, toDay: string, includeStart = false) {
-    const row = this.db
-      .prepare(
-        `SELECT SUM(reg) AS reg, SUM(vip) AS vip, SUM(orders) AS orders,
-                SUM(revenue) AS revenue, SUM(refund) AS refund
-         FROM publish_site_daily
-         WHERE day ${includeStart ? ">=" : ">"} ? AND day <= ?`,
-      )
-      .get(fromDay, toDay) as Row | undefined;
-    if (!row) return null;
-    return {
-      reg: asNumber(row.reg),
-      vip: asNumber(row.vip),
-      orders: asNumber(row.orders),
-      revenue: asNumber(row.revenue),
-      refund: asNumber(row.refund),
-    };
-  }
-
   saveMetric(
     day: string,
     episodeId: string,
@@ -664,323 +621,6 @@ export class PublishRepository {
     sql += " ORDER BY day LIMIT ?";
     params.push(Math.min(Math.max(options.limit ?? 20000, 1), 50000));
     return (this.db.prepare(sql).all(...params) as Row[]).map(mapFollower);
-  }
-
-  acquireSiteLock(owner: string, until: number): boolean {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      if (Number(this.getMeta("siteSyncUntil") || 0) > Date.now()) {
-        this.db.exec("ROLLBACK");
-        return false;
-      }
-      this.setMeta("siteSyncUntil", String(until));
-      this.setMeta("siteSyncOwner", owner);
-      this.db.exec("COMMIT");
-      return true;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  siteLockOwned(owner: string): boolean {
-    return (
-      this.getMeta("siteSyncOwner") === owner &&
-      Number(this.getMeta("siteSyncUntil") || 0) > Date.now()
-    );
-  }
-
-  releaseSiteLock(owner: string): void {
-    if (this.getMeta("siteSyncOwner") !== owner) return;
-    this.setMeta("siteSyncUntil", "0");
-    this.setMeta("siteSyncOwner", "");
-  }
-
-  private assertSiteShop(shopName: string): void {
-    const bound = this.getMeta("siteShopName");
-    const count = this.db
-      .prepare("SELECT COUNT(*) c FROM publish_site_daily")
-      .get() as Row;
-    if (
-      !shopName ||
-      (bound && bound !== shopName) ||
-      (!bound && Number(count.c ?? 0) > 0)
-    )
-      throw new Error(
-        "销售数据库店铺不一致，请使用独立数据库，原数据未改动",
-      );
-  }
-
-  saveXiaoeDays(
-    rows: Array<{
-      day: string;
-      orders: number;
-      revenue: number;
-      refund: number;
-      paidUsers: number;
-      visitors: number;
-    }>,
-    shopName: string,
-  ): void {
-    this.assertSiteShop(shopName);
-    const upsert = this.db.prepare(
-      `INSERT INTO publish_site_daily
-        (day,reg,vip,orders,revenue,refund,paid_users,visitors)
-       VALUES (?,NULL,NULL,?,?,?,?,?)
-       ON CONFLICT(day) DO UPDATE SET
-        reg=NULL,vip=NULL,orders=excluded.orders,revenue=excluded.revenue,
-        refund=excluded.refund,paid_users=excluded.paid_users,visitors=excluded.visitors`,
-    );
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      for (const row of rows)
-        upsert.run(
-          row.day,
-          row.orders,
-          row.revenue,
-          row.refund,
-          row.paidUsers,
-          row.visitors,
-        );
-      this.setMeta("siteSyncedAt", nowIso());
-      this.setMeta("siteSyncedDay", rows.at(-1)?.day ?? "");
-      this.setMeta("siteCampaigns", "off");
-      this.setMeta("siteShopName", shopName);
-      this.setMeta("siteError", "");
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  saveXiaoeLive(
-    row: {
-      day: string;
-      orders: number;
-      revenue: number;
-      refund: number | null;
-      paidUsers: number;
-      visitors: number;
-    },
-    orders: Array<{
-      id: string;
-      title: string;
-      amount: number;
-      status: string;
-      time: string;
-      kind: string;
-    }> | null,
-    shopName: string,
-    { ordersError = "" }: { ordersError?: string } = {},
-  ): void {
-    this.assertSiteShop(shopName);
-    const at = nowIso();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO publish_site_daily
-            (day,reg,vip,orders,revenue,refund,paid_users,visitors)
-           VALUES (?,NULL,NULL,?,?,?,?,?)
-           ON CONFLICT(day) DO UPDATE SET
-            reg=NULL,vip=NULL,orders=excluded.orders,revenue=excluded.revenue,
-            refund=excluded.refund,paid_users=excluded.paid_users,visitors=excluded.visitors`,
-        )
-        .run(
-          row.day,
-          row.orders,
-          row.revenue,
-          row.refund,
-          row.paidUsers,
-          row.visitors,
-        );
-      if (orders !== null) {
-        this.db.exec("DELETE FROM publish_site_orders");
-        const insert = this.db.prepare(
-          `INSERT INTO publish_site_orders
-            (id,title,amount,status,time,kind)
-           VALUES (?,?,?,?,?,?)`,
-        );
-        for (const order of orders)
-          insert.run(
-            order.id,
-            order.title,
-            order.amount,
-            order.status,
-            order.time,
-            order.kind,
-          );
-        this.setMeta("siteOrdersSyncedAt", at);
-        this.setMeta("siteOrdersError", "");
-      } else {
-        this.setMeta(
-          "siteOrdersError",
-          String(ordersError || "订单暂未读取成功")
-            .replace(/[\u0000-\u001f\u007f]/g, " ")
-            .slice(0, 200),
-        );
-      }
-      this.setMeta("siteShopName", shopName);
-      this.setMeta("siteLiveSyncedAt", at);
-      this.setMeta("siteSyncedAt", at);
-      this.setMeta("siteSyncedDay", row.day);
-      this.setMeta("siteError", "");
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  saveSiteDays(
-    rows: Array<{
-      day: string;
-      reg: number | null;
-      vip: number | null;
-      orders: number | null;
-      revenue: number | null;
-    }>,
-  ): void {
-    const statement = this.db.prepare(
-      `INSERT INTO publish_site_daily(day,reg,vip,orders,revenue)
-       VALUES (?,?,?,?,?)
-       ON CONFLICT(day) DO UPDATE SET
-        reg=excluded.reg,vip=excluded.vip,
-        orders=excluded.orders,revenue=excluded.revenue`,
-    );
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      for (const row of rows)
-        statement.run(
-          row.day,
-          row.reg,
-          row.vip,
-          row.orders,
-          row.revenue,
-        );
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  saveSiteChannels(
-    rows: Array<{
-      source: string;
-      label: string;
-      reg: number;
-      vip: number;
-      orders: number;
-      revenue: number;
-    }>,
-  ): void {
-    const statement = this.db.prepare(
-      `INSERT OR REPLACE INTO publish_site_channels
-        (source,label,reg,vip,orders,revenue,updated_at)
-       VALUES (?,?,?,?,?,?,?)`,
-    );
-    const now = nowIso();
-    for (const row of rows)
-      statement.run(
-        row.source,
-        row.label,
-        row.reg,
-        row.vip,
-        row.orders,
-        row.revenue,
-        now,
-      );
-  }
-
-  saveSiteCampaigns(
-    rows: Array<{
-      campaign: string;
-      sources: string;
-      reg: number;
-      vip: number;
-      orders: number;
-      revenue: number;
-    }>,
-  ): void {
-    const statement = this.db.prepare(
-      `INSERT OR REPLACE INTO publish_site_campaigns
-        (campaign,sources,reg,vip,orders,revenue,updated_at)
-       VALUES (?,?,?,?,?,?,?)`,
-    );
-    const now = nowIso();
-    for (const row of rows)
-      statement.run(
-        row.campaign,
-        row.sources,
-        row.reg,
-        row.vip,
-        row.orders,
-        row.revenue,
-        now,
-      );
-  }
-
-  siteOrders(limit = 100): PublishSiteOrder[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT * FROM publish_site_orders ORDER BY time DESC, id DESC LIMIT ?",
-        )
-        .all(Math.min(Math.max(limit, 1), 500)) as Row[]
-    ).map((row) => ({
-      id: asString(row.id),
-      title: asString(row.title),
-      amount: asNumber(row.amount),
-      status: asString(row.status),
-      time: row.time == null ? null : asString(row.time),
-      kind: row.kind == null ? null : asString(row.kind),
-    }));
-  }
-
-  siteCampaigns(): Array<{
-    campaign: string;
-    sources: string;
-    reg: number | null;
-    vip: number | null;
-    orders: number | null;
-    revenue: number | null;
-    updatedAt: string;
-  }> {
-    return (
-      this.db
-        .prepare(
-          "SELECT * FROM publish_site_campaigns ORDER BY reg DESC",
-        )
-        .all() as Row[]
-    ).map((row) => ({
-      campaign: asString(row.campaign),
-      sources: asString(row.sources),
-      reg: asNumber(row.reg),
-      vip: asNumber(row.vip),
-      orders: asNumber(row.orders),
-      revenue: asNumber(row.revenue),
-      updatedAt: asString(row.updated_at),
-    }));
-  }
-
-  siteChannels(): PublishSiteChannel[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT * FROM publish_site_channels ORDER BY revenue DESC, source",
-        )
-        .all() as Row[]
-    ).map((row) => ({
-      source: asString(row.source),
-      label: asString(row.label),
-      reg: asNumber(row.reg),
-      vip: asNumber(row.vip),
-      orders: asNumber(row.orders),
-      revenue: asNumber(row.revenue),
-      updatedAt: asString(row.updated_at),
-    }));
   }
 
   accountVideos(options: { platform?: string; limit?: number } = {}): PublishAccountVideo[] {
@@ -1260,27 +900,6 @@ export class PublishRepository {
     };
   }
 
-  siteDaily(days = 90): PublishSiteDay[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT * FROM publish_site_daily ORDER BY day DESC LIMIT ?",
-        )
-        .all(days) as Row[]
-    )
-      .map((row) => ({
-        day: asString(row.day),
-        reg: asNumber(row.reg),
-        vip: asNumber(row.vip),
-        orders: asNumber(row.orders),
-        revenue: asNumber(row.revenue),
-        refund: asNumber(row.refund),
-        paidUsers: asNumber(row.paid_users),
-        visitors: asNumber(row.visitors),
-      }))
-      .reverse();
-  }
-
   log(
     episodeId: string,
     platform: string,
@@ -1343,6 +962,69 @@ export class PublishRepository {
       .run(key, String(value));
   }
 
+  compareAndSetMeta(key: string, expected: string, next: string): boolean {
+    const info = this.db
+      .prepare("UPDATE publish_meta SET value=? WHERE key=? AND value=?")
+      .run(String(next), key, String(expected));
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  getSnapshotRaw(episodeId: string): { json: string; savedAt: string } | null {
+    const row = this.db
+      .prepare(
+        "SELECT project, taken_at FROM publish_snapshots WHERE episode_id=?",
+      )
+      .get(episodeId) as { project?: string; taken_at?: string } | undefined;
+    if (!row || typeof row.project !== "string") return null;
+    return { json: row.project, savedAt: asString(row.taken_at) };
+  }
+
+  getArchiveNotes(episodeId: string): string | null {
+    const row = this.db
+      .prepare("SELECT edits FROM publish_archive_notes WHERE episode_id=?")
+      .get(episodeId) as { edits?: string } | undefined;
+    return typeof row?.edits === "string" ? row.edits : null;
+  }
+
+  saveArchiveNotes(episodeId: string, editsJson: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO publish_archive_notes (episode_id, edits) VALUES (?,?)
+         ON CONFLICT(episode_id) DO UPDATE SET edits=excluded.edits`,
+      )
+      .run(episodeId, editsJson);
+  }
+
+  scheduledPublicationRows(): Array<{
+    episodeId: string;
+    name: string;
+    dir: string;
+    schedule: string;
+    createdAt: string;
+    platform: string;
+    state: string;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT e.id AS episode_id, e.name, e.dir, e.schedule, e.created_at, t.platform, t.state
+           FROM publish_episodes e
+           JOIN publish_tasks t ON t.episode_id = e.id
+          WHERE e.schedule IS NOT NULL
+            AND t.platform = 'x' AND t.state = 'scheduled'
+          ORDER BY e.schedule`,
+      )
+      .all() as Row[];
+    return rows.map((row) => ({
+      episodeId: asString(row.episode_id),
+      name: asString(row.name),
+      dir: asString(row.dir),
+      schedule: asString(row.schedule),
+      createdAt: asString(row.created_at),
+      platform: asString(row.platform),
+      state: asString(row.state),
+    }));
+  }
+
   getSetting<T>(key: string, fallback: T): T {
     const row = this.db
       .prepare("SELECT value FROM publish_settings WHERE key=?")
@@ -1368,8 +1050,6 @@ export class PublishRepository {
       "publish_samples",
       "publish_followers",
       "publish_logs",
-      "publish_site_daily",
-      "publish_site_orders",
       "publish_account_videos",
     ];
     const output: Record<string, number> = {};
