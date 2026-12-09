@@ -1,10 +1,292 @@
 import { z } from "zod";
 
+export const AGENT_REFERENCE_TYPES = [
+  "library",
+  "account_work",
+  "episode",
+  "benchmark",
+  "post",
+  "insight",
+] as const;
+
+export type AgentReferenceType = (typeof AGENT_REFERENCE_TYPES)[number];
+
+export const agentReferenceSchema = z.object({
+  type: z.enum(AGENT_REFERENCE_TYPES),
+  id: z.string().min(1).max(160),
+  label: z.string().max(200).optional(),
+  meta: z.string().max(200).optional(),
+});
+
+export type AgentReference = z.infer<typeof agentReferenceSchema>;
+
+export const AGENT_CARD_LAYOUTS = [
+  "auto",
+  "single",
+  "grid",
+  "list",
+  "compare",
+  "row",
+] as const;
+
+export type AgentCardLayout = (typeof AGENT_CARD_LAYOUTS)[number];
+
+const cardMetricsSchema = z.object({
+  views: z.number().nullable().optional(),
+  likes: z.number().nullable().optional(),
+  comments: z.number().nullable().optional(),
+  favorites: z.number().nullable().optional(),
+  shares: z.number().nullable().optional(),
+});
+
+export const agentChoiceOptionSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().min(1).max(120),
+  description: z.string().max(240).optional(),
+  badge: z.string().max(40).optional(),
+  recommended: z.boolean().optional(),
+  value: z.string().max(400).optional(),
+});
+
+export type AgentChoiceOption = z.infer<typeof agentChoiceOptionSchema>;
+
+export const agentChoiceCardSchema = z.object({
+  id: z.string().min(1).max(100),
+  type: z.literal("choice"),
+  question: z.string().min(1).max(300),
+  hint: z.string().max(400).optional(),
+  mode: z.enum(["single", "multi"]).default("single"),
+  allowCustom: z.boolean().optional(),
+  customPlaceholder: z.string().max(120).optional(),
+  submitLabel: z.string().max(40).optional(),
+  options: z.array(agentChoiceOptionSchema).min(1).max(12),
+  answered: z
+    .object({
+      selectedIds: z.array(z.string().max(80)).max(12),
+      selectedLabels: z.array(z.string().max(200)).max(12),
+      customText: z.string().max(500).optional(),
+      answeredAt: z.string().max(40),
+    })
+    .optional(),
+});
+
+export type AgentChoiceCard = z.infer<typeof agentChoiceCardSchema>;
+
+export const agentCollectionCardItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("library"),
+    id: z.number().int(),
+    title: z.string().max(200),
+    status: z.string().max(40),
+    revision: z.number().int().optional(),
+    folderName: z.string().max(80).optional(),
+    angle: z.string().max(300).optional(),
+    snippet: z.string().max(600).optional(),
+    coverUrl: z.string().max(1000).optional(),
+    episodeId: z.string().max(160).nullable().optional(),
+    updatedAt: z.string().max(40).optional(),
+    reason: z.string().max(300).optional(),
+  }),
+  z.object({
+    kind: z.literal("benchmark"),
+    id: z.number().int(),
+    platform: z.string().max(40),
+    name: z.string().max(120),
+    followers: z.number().nullable().optional(),
+    tier: z.string().max(40).optional(),
+    postCount: z.number().int().optional(),
+    avatarUrl: z.string().max(1000).optional(),
+    url: z.string().max(1000).optional(),
+    tags: z.array(z.string().max(40)).max(12).optional(),
+    note: z.string().max(400).optional(),
+    active: z.boolean().optional(),
+    reason: z.string().max(300).optional(),
+  }),
+  z.object({
+    kind: z.literal("post"),
+    platform: z.string().max(40),
+    postId: z.string().max(160),
+    title: z.string().max(240),
+    authorName: z.string().max(120).optional(),
+    coverUrl: z.string().max(1000).optional(),
+    url: z.string().max(1000).optional(),
+    publishedAt: z.string().max(40).nullable().optional(),
+    metrics: cardMetricsSchema.optional(),
+    badge: z.string().max(40).optional(),
+    reason: z.string().max(300).optional(),
+  }),
+  z.object({
+    kind: z.literal("account_work"),
+    platform: z.string().max(80),
+    videoId: z.string().max(160),
+    title: z.string().max(240),
+    url: z.string().max(1000).optional(),
+    publishedAt: z.string().max(40).nullable().optional(),
+    metrics: cardMetricsSchema.optional(),
+    reason: z.string().max(300).optional(),
+  }),
+  z.object({
+    kind: z.literal("episode"),
+    id: z.string().max(160),
+    episode: z.number().int().nullable().optional(),
+    name: z.string().max(200),
+    schedule: z.string().max(60).nullable().optional(),
+    totalViews: z.number().optional(),
+    publishedCount: z.number().int().optional(),
+    awaitingCount: z.number().int().optional(),
+    totalPlatforms: z.number().int().optional(),
+    tasks: z
+      .array(
+        z.object({
+          platform: z.string().max(40),
+          state: z.string().max(40),
+          url: z.string().max(1000).nullable().optional(),
+        }),
+      )
+      .max(20)
+      .optional(),
+    reason: z.string().max(300).optional(),
+  }),
+  z.object({
+    kind: z.literal("persona"),
+    id: z.string().max(120),
+    name: z.string().max(80),
+    vertical: z.string().max(80).optional(),
+    positioning: z.string().max(320).optional(),
+    audience: z.string().max(320).optional(),
+    goal: z.string().max(320).optional(),
+    tone: z.string().max(320).optional(),
+    cadence: z.string().max(100).optional(),
+    targetFollowersMin: z.number().nullable().optional(),
+    targetFollowersMax: z.number().nullable().optional(),
+    formats: z.array(z.string().max(40)).max(20).optional(),
+    taboos: z.array(z.string().max(80)).max(20).optional(),
+    keywords: z.array(z.string().max(40)).max(30).optional(),
+    action: z.enum(["created", "updated", "preview"]).default("preview"),
+  }),
+  z.object({
+    kind: z.literal("insight"),
+    id: z.number().int(),
+    insightKind: z.string().max(40),
+    statement: z.string().max(800),
+    confidence: z.number().nullable().optional(),
+    source: z.string().max(80).optional(),
+    createdAt: z.string().max(40).optional(),
+  }),
+  z.object({
+    kind: z.literal("proposal"),
+    id: z.number().int(),
+    itemId: z.number().int(),
+    title: z.string().max(200),
+    summary: z.string().max(400),
+    status: z.string().max(40),
+    baseRevision: z.number().int().optional(),
+  }),
+]);
+
+export type AgentCollectionCardItem = z.infer<
+  typeof agentCollectionCardItemSchema
+>;
+
+export const agentCollectionCardSchema = z.object({
+  id: z.string().min(1).max(100),
+  type: z.literal("collection"),
+  title: z.string().max(120).optional(),
+  subtitle: z.string().max(240).optional(),
+  layout: z.enum(AGENT_CARD_LAYOUTS).default("auto"),
+  items: z.array(agentCollectionCardItemSchema).min(1).max(24),
+});
+
+export type AgentCollectionCard = z.infer<typeof agentCollectionCardSchema>;
+
+export const agentLinkAnalysisCardSchema = z.object({
+  id: z.string().min(1).max(100),
+  type: z.literal("link_analysis"),
+  platform: z.string().max(40),
+  postId: z.string().max(160).optional(),
+  url: z.string().max(1000),
+  title: z.string().max(240),
+  authorName: z.string().max(120),
+  authorFollowers: z.number().nullable().optional(),
+  coverUrl: z.string().max(1000).optional(),
+  publishedAt: z.string().max(40).nullable().optional(),
+  metrics: cardMetricsSchema.optional(),
+  hook: z.string().max(500).optional(),
+  whyViral: z.array(z.string().max(240)).max(8).default([]),
+  structure: z.array(z.string().max(240)).max(10).optional(),
+  takeaways: z.array(z.string().max(240)).max(8).default([]),
+  comparison: z
+    .object({
+      ownSampleCount: z.number().int().nonnegative(),
+      ownAvgViews: z.number().nullable().optional(),
+      ownTopTitle: z.string().max(200).optional(),
+      summary: z.string().max(500),
+    })
+    .optional(),
+  hasTranscript: z.boolean().optional(),
+  inLibraryItemId: z.number().int().nullable().optional(),
+});
+
+export type AgentLinkAnalysisCard = z.infer<typeof agentLinkAnalysisCardSchema>;
+
+export const agentCardSchema = z.discriminatedUnion("type", [
+  agentChoiceCardSchema,
+  agentCollectionCardSchema,
+  agentLinkAnalysisCardSchema,
+]);
+
+export type AgentCard = z.infer<typeof agentCardSchema>;
+
+export const agentMessagePartSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("thinking"),
+    text: z.string().max(100_000),
+    done: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("tool"),
+    callId: z.string().max(120),
+    name: z.string().max(80),
+    phase: z.enum(["start", "end"]),
+    isError: z.boolean().optional(),
+    argsSummary: z.string().max(300).optional(),
+  }),
+  z.object({
+    type: z.literal("text"),
+    text: z.string().max(100_000),
+  }),
+  z.object({
+    type: z.literal("card"),
+    card: agentCardSchema,
+  }),
+]);
+
+export type AgentMessagePart = z.infer<typeof agentMessagePartSchema>;
+
+export interface AgentRunSnapshot {
+  runId: string;
+  conversationId: string;
+  personaId: string;
+  assistantMessageId: string;
+  status: "running" | "done" | "error" | "cancelled";
+  text: string;
+  parts: AgentMessagePart[];
+  cards: AgentCard[];
+  error?: string;
+  startedAt: string;
+  updatedAt: string;
+  revision: number;
+}
+
 export interface ConversationMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   images?: string[];
+  references?: AgentReference[];
+  cards?: AgentCard[];
+  parts?: AgentMessagePart[];
+  status?: "running" | "done" | "error" | "cancelled";
   createdAt: string;
 }
 export interface ConversationSummary { id: string; personaId: string; title: string; revision: number; createdAt: string; updatedAt: string }
@@ -37,6 +319,61 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   instagram: "Instagram",
   threads: "Threads",
 };
+
+/** 发布中控平台 ID（与麦田发布助手 PLATFORMS 对齐） */
+export const PUBLISH_PLATFORMS = [
+  "bilibili",
+  "douyin",
+  "xhs",
+  "channels",
+  "kuaishou",
+  "zhihu",
+  "wechat",
+  "youtube",
+  "x",
+  "instagram",
+  "threads",
+] as const;
+
+export type PublishPlatform = (typeof PUBLISH_PLATFORMS)[number];
+
+export const publishPlatformSchema = z.enum(PUBLISH_PLATFORMS);
+
+export const PUBLISH_PLATFORM_LABELS: Record<PublishPlatform, string> = {
+  bilibili: "B站",
+  douyin: "抖音",
+  xhs: "小红书",
+  channels: "视频号",
+  kuaishou: "快手",
+  zhihu: "知乎",
+  wechat: "公众号",
+  youtube: "YouTube",
+  x: "X",
+  instagram: "Instagram",
+  threads: "Threads",
+};
+
+export function toPublishPlatform(platform: string): PublishPlatform | null {
+  const normalized = platform.trim().toLowerCase();
+  if (normalized === "xiaohongshu") return "xhs";
+  return (PUBLISH_PLATFORMS as readonly string[]).includes(normalized)
+    ? (normalized as PublishPlatform)
+    : null;
+}
+
+export function toWorkspacePlatform(platform: string): Platform | null {
+  const normalized = platform.trim().toLowerCase();
+  if (normalized === "xhs") return "xiaohongshu";
+  return (PLATFORMS as readonly string[]).includes(normalized)
+    ? (normalized as Platform)
+    : null;
+}
+
+export function beijingDay(date: Date | number = Date.now()): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+  }).format(typeof date === "number" ? new Date(date) : date);
+}
 
 /** 我们内部的平台名 -> DataXAPI 的平台前缀 */
 export const DATAX_PLATFORM: Record<Platform, string> = {
@@ -72,8 +409,20 @@ export const personaInputSchema = z.object({
   tone: z.string().trim().max(300).default(""),
   taboos: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
   formats: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
-  targetFollowersMin: z.number().int().nonnegative().max(1_000_000_000).optional(),
-  targetFollowersMax: z.number().int().nonnegative().max(1_000_000_000).optional(),
+  targetFollowersMin: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(1_000_000_000)
+    .nullable()
+    .optional(),
+  targetFollowersMax: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(1_000_000_000)
+    .nullable()
+    .optional(),
   cadence: z.string().trim().max(80).default(""),
   keywords: z.array(personaKeywordSchema).max(100).default([]),
 });
@@ -227,8 +576,10 @@ export const libraryItemInputSchema = z.object({
   body: z.string().max(200000).default(""),
   notes: z.string().max(200000).default(""),
   tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
+  targetPlatforms: z.array(publishPlatformSchema).max(12).default([]),
   platform: platformSchema.optional(),
   postId: z.string().trim().max(200).optional(),
+  coverUrl: z.string().trim().max(4000).optional(),
   folderId: z.number().int().positive().nullable().optional(),
 });
 
@@ -296,6 +647,7 @@ export interface LibraryItem {
   body: string;
   notes: string;
   tags: string[];
+  targetPlatforms: PublishPlatform[];
   platform: Platform | null;
   postId: string | null;
   episodeId: string | null;
