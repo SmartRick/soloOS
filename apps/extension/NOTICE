@@ -1,0 +1,13 @@
+麦田发布助手（@maitian/extension）
+================================
+
+本目录基于「麦田发布助手」v0.5.1（Chrome Web Store ID: eaaipbilkhibicihiollecmbpneikpnj）
+导入建立，原始扩展采用 Apache License 2.0 许可协议（完整条款见同目录 LICENSE 文件）。
+
+导入时的变更说明（依据 Apache License 2.0 第 4(b) 条）：
+1. 移除 Chrome 应用商店自动生成的 `_metadata/` 校验目录；
+2. 移除 `src/manifest.json` 中的商店公钥 `key` 与自动更新字段 `update_url`，
+   以便作为本地未打包扩展（Unpacked Extension）在 Chrome / Edge 中加载与自研调试；
+3. 新增工程化构建、校验与测试脚本（`package.json`、`scripts/`、`test/`、`README.md`）。
+
+后续对 `src/` 下任意原始文件的二次修改，应在对应文件顶部注明修改记录。
