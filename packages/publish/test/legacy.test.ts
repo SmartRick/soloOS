@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,11 +9,14 @@ import { PublishLegacyService } from "../src/legacy.js";
 let dir: string | undefined;
 
 afterEach(() => {
+  vi.useRealTimers();
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
   dir = undefined;
 });
 
 it("reconstructs the legacy episode shape and serves project covers", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-29T00:00:00.000Z"));
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "maitian-publish-legacy-"));
   const project = path.join(dir, "ep-1");
   fs.mkdirSync(project, { recursive: true });
@@ -76,11 +79,8 @@ it("reconstructs the legacy episode shape and serves project covers", async () =
     durationSec: 62,
     views: 1200,
     inter: 106,
-    campaign: "test-campaign",
-    siteOn: false,
   });
   expect(overview.episodes[0]?.platforms).toContain("bilibili");
-  expect(overview.episodes[0]?.platforms).not.toContain("zsz");
   expect(overview.episodes[0]?.platforms).not.toContain("wechat");
   expect(overview.episodes[0]?.coverVer).toBeTruthy();
   expect(overview.episodes[0]?.tasks[0]).toMatchObject({
@@ -130,17 +130,13 @@ it("reconstructs the legacy episode shape and serves project covers", async () =
     action: "登记计划",
     result: "演示",
   });
-  expect(board.site.sales).toBeUndefined();
-  const convert = legacy.convert();
-  expect(convert.siteOn).toBe(false);
-  expect(convert.site.days).toHaveLength(0);
   const traffic = legacy.traffic();
   expect(traffic.accountTraffic?.statuses).toHaveLength(3);
   expect(traffic.accountTraffic?.videos).toHaveLength(0);
   expect(traffic.accountError).toBe("");
   const system = await legacy.system();
   expect(system.health.platforms.length).toBeGreaterThan(0);
-  expect(system.integrations.site.enabled).toBe(false);
+  expect(system.health.plugin).toHaveProperty("installed");
   expect(system.bilibiliAccounts).toHaveLength(0);
   db.close();
 });

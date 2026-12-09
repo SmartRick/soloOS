@@ -18,11 +18,16 @@ import {
   articleAvailable,
   startArticleJob,
 } from "./article.js";
+import {
+  autoMatchAccountVideoLinks,
+  type AutoMatchedTaskLink,
+} from "./link-matcher.js";
 import { validateProject } from "./validate.js";
-import { fetchXiaoeSnapshot } from "./xiaoe.js";
 import { notify } from "./feishu.js";
 import { createFollowerCollectors } from "./followers.js";
 import { createMetricCollectors } from "./metrics.js";
+import { STORE_URL } from "./plugin.js";
+import { holdPublishLock } from "./publish-lock.js";
 
 function batchPlan(settings: PublishSettings): string[][] {
   const batches = [...(settings.batches ?? [])];
@@ -35,7 +40,6 @@ function batchPlan(settings: PublishSettings): string[][] {
     "x",
     "instagram",
     "threads",
-    "zsz",
   ].filter(
     (platform) =>
       !batches.flat().includes(platform) &&
@@ -45,17 +49,43 @@ function batchPlan(settings: PublishSettings): string[][] {
   return batches;
 }
 
+const OPTIONAL_PLATFORMS = ["kuaishou", "zhihu", "wechat"] as const;
+const FORCE_MANUAL_PLATFORMS = new Set([
+  "bilibili",
+  "douyin",
+  "xhs",
+  "channels",
+  "kuaishou",
+  "zhihu",
+  "wechat",
+]);
+
+const BASE_LOGIN_PAGES: Record<string, string> = {
+  wechat: "https://mp.weixin.qq.com/",
+  bilibili: "https://member.bilibili.com/platform/upload/video/frame",
+  xhs: "https://creator.xiaohongshu.com/publish/publish?source=official&target=video",
+  douyin: "https://creator.douyin.com/creator-micro/content/upload",
+  channels: "https://channels.weixin.qq.com/platform/post/create",
+  kuaishou: "https://cp.kuaishou.com/article/publish/video",
+  zhihu: "https://www.zhihu.com/upload-video",
+  youtube: "https://studio.youtube.com/",
+  x: "https://x.com/home",
+  instagram: "https://www.instagram.com/",
+  threads: "https://www.threads.com/",
+};
+
 const NAMES: Record<string, string> = {
   bilibili: "B站",
   douyin: "抖音",
   xhs: "小红书",
   channels: "视频号",
+  kuaishou: "快手",
+  zhihu: "知乎",
   wechat: "公众号",
   youtube: "YouTube",
   x: "X",
   instagram: "Instagram",
   threads: "Threads",
-  zsz: "知识站",
 };
 
 const STATE_CN: Record<string, string> = {
@@ -133,26 +163,13 @@ function readProject(
   }
 }
 
-function siteActive(settings: PublishSettings): boolean {
-  return Boolean(
-    settings.site && settings.site.enabled !== false,
-  );
-}
-
 function platformEnabled(
   platform: string,
   settings: PublishSettings,
 ): boolean {
-  if (platform === "zsz")
-    return (
-      siteActive(settings) &&
-      !settings.site?.salesOnly &&
-      settings.site?.provider !== "xiaoe"
-    );
-  if (platform === "wechat")
-    return (settings.batches ?? [])
-      .flat()
-      .includes("wechat");
+  if (platform === "zsz") return false;
+  if ((OPTIONAL_PLATFORMS as readonly string[]).includes(platform))
+    return (settings.batches ?? []).flat().includes(platform);
   return true;
 }
 
@@ -177,21 +194,86 @@ export class PublishActions {
     private readonly repo: PublishRepository,
     private readonly config: PublishConfigService,
     private readonly driverOverride?: PublishDriver,
+    private readonly options: { dataDir?: string } = {},
   ) {}
+
+  private dataDirectory(): string {
+    return this.options.dataDir
+      ? path.resolve(this.options.dataDir)
+      : dataDir();
+  }
+
+  private async holdUnchecked(
+    settings: PublishSettings,
+    episode: { id: string; name: string },
+    platform: string,
+    why: unknown,
+    verb: "没有上传" | "没有提交" = "没有上传",
+  ): Promise<void> {
+    const retry =
+      verb === "没有上传"
+        ? "用 maitian run --force 重跑"
+        : "再跑一次 maitian submit";
+    const reason = String(why || "没有结果")
+      .replace(/\s+/g, " ")
+      .slice(0, 180);
+    const detail = `查重失败，${verb}：${reason}。确认线上没有重复后，${retry}`;
+    this.repo.setTask(episode.id, platform, "awaiting_user", detail);
+    await notify(
+      settings,
+      `⚠️ ${episode.name}\n${NAMES[platform] ?? platform} ${detail}`,
+    );
+  }
+
+  private async lookupExisting<T>(
+    settings: PublishSettings,
+    episode: { id: string; name: string },
+    platform: string,
+    fn: () => Promise<T>,
+    options: {
+      verb?: "没有上传" | "没有提交";
+      fail?: (value: T) => string;
+    } = {},
+  ): Promise<{ ok: true; value: T } | { ok: false }> {
+    const verb = options.verb ?? "没有上传";
+    try {
+      const value = await fn();
+      const why = options.fail?.(value) ?? "";
+      if (why) {
+        await this.holdUnchecked(settings, episode, platform, why, verb);
+        return { ok: false };
+      }
+      return { ok: true, value };
+    } catch (error) {
+      await this.holdUnchecked(
+        settings,
+        episode,
+        platform,
+        error instanceof Error ? error.message : error,
+        verb,
+      );
+      return { ok: false };
+    }
+  }
 
   private settings(): PublishSettings {
     return this.config.get();
   }
 
   private driver(): PublishDriver {
-    return this.driverOverride ?? new PublishDriver(this.settings());
+    if (this.driverOverride) return this.driverOverride;
+    const settings = this.settings();
+    return new PublishDriver({
+      ...settings,
+      rootPath: this.config.resolveRoot(settings.rootPath),
+    });
   }
 
   private projectOf(episode: PublishEpisode, data: unknown) {
-    const settings = this.settings();
+    const root = this.config.resolveRoot();
     return {
       dir: path.relative(
-        settings.rootPath || path.dirname(episode.dir),
+        root || path.dirname(episode.dir),
         episode.dir,
       ),
       data,
@@ -253,9 +335,8 @@ export class PublishActions {
   }
 
   scanPlans(): string[] {
-    const settings = this.settings();
-    const root = settings.rootPath;
-    if (!root) return [];
+    const root = this.config.resolveRoot();
+    if (!root || !fs.existsSync(root)) return [];
     const output: string[] = [];
     const walk = (directory: string, depth: number) => {
       let entries: fs.Dirent[] = [];
@@ -338,26 +419,24 @@ export class PublishActions {
     settings: PublishSettings,
     driver: PublishDriver,
     checks: ReturnType<typeof createChecks>,
-    courseUrl: (course: any) => string,
     platform: string,
     result: any,
+    forceSubmit = false,
   ): Promise<void> {
     const task = this.repo.getTask(episode.id, platform);
     if (!task || task.state !== "filled") return;
-    if (platform !== "zsz") {
-      try {
-        const shot = await driver.screenshot(result.tabId);
-        const dir = path.join(episode.dir, "发布档案");
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `${platform}.jpg`), shot);
-      } catch (error) {
-        this.repo.log(
-          episode.id,
-          platform,
-          "screenshot-error",
-          error instanceof Error ? error.message : String(error),
-        );
-      }
+    try {
+      const shot = await driver.screenshot(result.tabId);
+      const dir = path.join(episode.dir, "发布档案");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${platform}.jpg`), shot);
+    } catch (error) {
+      this.repo.log(
+        episode.id,
+        platform,
+        "screenshot-error",
+        error instanceof Error ? error.message : String(error),
+      );
     }
     if (platform === "douyin") {
       const topics = await driver
@@ -378,7 +457,11 @@ export class PublishActions {
         return;
       }
     }
-    if ((settings.manual ?? []).includes(platform)) {
+    // 国内平台（含快手、知乎、公众号）永远停在待人点发布，不代点最终发布。
+    if (
+      FORCE_MANUAL_PLATFORMS.has(platform) ||
+      (!forceSubmit && (settings.manual ?? []).includes(platform))
+    ) {
       this.repo.setTask(
         episode.id,
         platform,
@@ -389,34 +472,20 @@ export class PublishActions {
       );
       return;
     }
-    if (platform === "zsz") {
-      const courses = await checks.zszCourses(
-        project.platforms.zsz.title,
+    if (
+      platform !== "x" &&
+      platform !== "instagram" &&
+      platform !== "threads" &&
+      platform !== "youtube"
+    ) {
+      this.repo.setTask(
+        episode.id,
+        platform,
+        "awaiting_user",
+        project.schedule
+          ? "已设定时，核对后点「定时发布」"
+          : "核对后点发布",
       );
-      if (courses.length === 1)
-        this.repo.setTask(
-          episode.id,
-          "zsz",
-          courses[0]!.vis === "published"
-            ? "published"
-            : "scheduled",
-          courses[0]!.vis === "published"
-            ? "已上线"
-            : "转码中，完成后自动上线",
-          { url: courseUrl(courses[0]) },
-        );
-      else {
-        this.repo.setTask(
-          episode.id,
-          "zsz",
-          "failed",
-          `后台同名课程有 ${courses.length} 节`,
-        );
-        await notify(
-          settings,
-          `⚠️ ${episode.name}\n知识站有同名课程 ${courses.length} 节，请处理`,
-        );
-      }
       return;
     }
     const submit =
@@ -500,19 +569,6 @@ export class PublishActions {
     };
     this.repo.upsertEpisode(episode);
     this.repo.saveSnapshot(episode.id, project, true);
-    const courseUrl = (course: any) => {
-      const site = settings.site;
-      if (!site) return "";
-      const base = String(site.base ?? "").replace(/\/$/, "");
-      return (
-        base +
-        String(
-          site.coursePath ?? "/series/{seriesId}?courseId={id}",
-        )
-          .replace("{seriesId}", course.seriesId ?? "")
-          .replace("{id}", course.id ?? course._id ?? "")
-      );
-    };
     const onlyPlatforms = options.only?.length ? options.only : null;
     let todo = Object.keys(project.platforms || {}).filter(
       (platform) =>
@@ -569,26 +625,52 @@ export class PublishActions {
     await driver.ensure();
     if (await driver.busy())
       throw new Error("插件里还有一轮在跑，等它结束或先停掉");
+    let lockLost: Error | null = null;
+    const held = holdPublishLock(this.repo, episode.id, {
+      onLost: (error) => {
+        lockLost = error;
+      },
+    });
+    const assertLock = () => {
+      if (lockLost) throw lockLost;
+      held.touch();
+    };
+    try {
     if (todo.includes("x")) {
-      const existing = await checks
-        .xExisting(project.platforms.x.text)
-        .catch(() => null);
-      if (existing) {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "x",
+        () => checks.xExisting(project.platforms.x.text),
+      );
+      if (!checked.ok) {
+        todo = todo.filter((platform) => platform !== "x");
+      } else if (checked.value) {
         this.repo.setTask(
           episode.id,
           "x",
-          String(existing.state),
-          existing.detail ?? "",
-          { url: existing.url },
+          String(checked.value.state),
+          checked.value.detail ?? "",
+          { url: checked.value.url },
         );
         todo = todo.filter((platform) => platform !== "x");
       }
     }
     if (todo.includes("youtube")) {
-      const rows = await checks
-        .ytRows(project.platforms.youtube.title)
-        .catch(() => null);
-      if (rows && rows.length) {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "youtube",
+        () => checks.ytRows(project.platforms.youtube.title),
+        {
+          fail: (rows) =>
+            rows == null ? "YouTube Studio 列表没读到" : "",
+        },
+      );
+      if (!checked.ok) {
+        todo = todo.filter((platform) => platform !== "youtube");
+      } else if (checked.value && checked.value.length) {
+        const rows = checked.value;
         todo = todo.filter((platform) => platform !== "youtube");
         const url = (rows[0]!.match(/https:\S+/) || [])[0];
         if (
@@ -620,13 +702,20 @@ export class PublishActions {
       }
     }
     if (todo.includes("instagram")) {
-      const existing = await checks
-        .igExisting(
-          project.platforms.instagram.caption,
-          project.schedule,
-        )
-        .catch(() => null);
-      if (existing) {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "instagram",
+        () =>
+          checks.igExisting(
+            project.platforms.instagram.caption,
+            project.schedule,
+          ),
+      );
+      if (!checked.ok) {
+        todo = todo.filter((platform) => platform !== "instagram");
+      } else if (checked.value) {
+        const existing = checked.value;
         const count = Number((existing as any).count ?? 0);
         this.repo.setTask(
           episode.id,
@@ -644,10 +733,16 @@ export class PublishActions {
       }
     }
     if (todo.includes("threads")) {
-      const existing = await checks
-        .threadsExisting(project.platforms.threads.text)
-        .catch(() => null);
-      if (existing) {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "threads",
+        () => checks.threadsExisting(project.platforms.threads.text),
+      );
+      if (!checked.ok) {
+        todo = todo.filter((platform) => platform !== "threads");
+      } else if (checked.value) {
+        const existing = checked.value;
         this.repo.setTask(
           episode.id,
           "threads",
@@ -657,38 +752,6 @@ export class PublishActions {
         );
         todo = todo.filter((platform) => platform !== "threads");
       }
-    }
-    if (todo.includes("zsz")) {
-      const courses = await checks
-        .zszCourses(project.platforms.zsz.title)
-        .catch(() => []);
-      if (courses.length) {
-        this.repo.setTask(
-          episode.id,
-          "zsz",
-          courses[0]!.vis === "published"
-            ? "published"
-            : "scheduled",
-          "后台已有同名课程",
-          { url: courseUrl(courses[0]) },
-        );
-        todo = todo.filter((platform) => platform !== "zsz");
-      }
-    }
-    const lead = 30;
-    if (
-      todo.includes("zsz") &&
-      !options.now &&
-      project.schedule &&
-      Date.parse(project.schedule) - Date.now() > (lead + 10) * 60000
-    ) {
-      this.repo.setTask(
-        episode.id,
-        "zsz",
-        "pending",
-        `定时前 ${lead} 分钟自动建课（知识站没有定时，转码完即上线）`,
-      );
-      todo = todo.filter((platform) => platform !== "zsz");
     }
     if (!todo.length) {
       await notify(
@@ -702,12 +765,9 @@ export class PublishActions {
       this.repo.setTask(episode.id, platform, "pending", "");
     let loggedOut: string[] = [];
     try {
-      const login = await driver.checkLogin(
-        todo.filter((platform) => platform !== "zsz"),
-      );
+      const login = await driver.checkLogin(todo);
       loggedOut = todo.filter(
-        (platform) =>
-          platform !== "zsz" && login[platform] && !login[platform]!.ok,
+        (platform) => login[platform] && !login[platform]!.ok,
       );
     } catch (error) {
       console.error(
@@ -715,20 +775,7 @@ export class PublishActions {
         error instanceof Error ? error.message : error,
       );
     }
-    const loginPages: Record<string, string> = {
-      wechat: "https://mp.weixin.qq.com/",
-      bilibili:
-        "https://member.bilibili.com/platform/upload/video/frame",
-      xhs: "https://creator.xiaohongshu.com/publish/publish?source=official&target=video",
-      douyin:
-        "https://creator.douyin.com/creator-micro/content/upload",
-      channels:
-        "https://channels.weixin.qq.com/platform/post/create",
-      youtube: "https://studio.youtube.com/",
-      x: "https://x.com/home",
-      instagram: "https://www.instagram.com/",
-      threads: "https://www.threads.com/",
-    };
+    const loginPages: Record<string, string> = { ...BASE_LOGIN_PAGES };
     if (loggedOut.length)
       await notify(
         settings,
@@ -812,6 +859,7 @@ export class PublishActions {
         todo.includes(platform),
       );
       if (!current.length) continue;
+      assertLock();
       started.push(...current);
       this.repo.log(
         episode.id,
@@ -856,7 +904,6 @@ export class PublishActions {
         settings,
         driver,
         checks,
-        courseUrl,
         platform,
         result,
       );
@@ -891,6 +938,7 @@ export class PublishActions {
     );
     for (let index = 0; retry.length && index < 20; index++) {
       await sleep(60000);
+      assertLock();
       const login = await driver
         .checkLogin(retry)
         .catch(
@@ -934,13 +982,16 @@ export class PublishActions {
         settings,
         `⚠️ ${episode.name}\n${retry
           .map((platform) => NAMES[platform] ?? platform)
-          .join("、")} 20 分钟内还没登录，没补跑；登录后运行 hub run <目录> --only ${retry.join(",")}`,
+          .join("、")} 20 分钟内还没登录，没补跑；登录后运行 maitian run <目录> --only ${retry.join(",")}`,
       );
     await notify(
       settings,
       `📋 ${episode.name} 本轮结束\n${this.table(episode.id)}`,
     );
     return { started, table: this.table(episode.id) };
+    } finally {
+      held.release();
+    }
   }
 
   async submitEpisode(
@@ -975,13 +1026,13 @@ export class PublishActions {
     const page = pages[platform];
     if (!page)
       throw new Error(
-        `hub submit 只支持 ${Object.keys(pages).join(
+        `maitian submit 只支持 ${Object.keys(pages).join(
           " / ",
         )}；国内平台由你自己点发布`,
       );
     const episode = this.repo.getEpisode(episodeId);
     if (!episode)
-      throw new Error("没有这一期，先 hub status 看 id");
+      throw new Error("没有这一期，先 maitian status 看 id");
     const project = readProject(episode.dir);
     if (!project) throw new Error("读不到 publish.json");
     const data = project.platforms?.[platform];
@@ -1003,31 +1054,64 @@ export class PublishActions {
     const driver = this.driver();
     const checks = createChecks(driver, settings);
     await driver.ensure();
-    if (
-      platform === "instagram" &&
-      (await checks
-        .igExisting(data.caption, project.schedule)
-        .catch(() => null))
-    )
-      throw new Error(
-        "Instagram 上已经有这一期（定时内容或主页），不再提交",
+    const held = holdPublishLock(this.repo, episode.id);
+    try {
+    if (platform === "instagram") {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "instagram",
+        () => checks.igExisting(data.caption, project.schedule),
+        { verb: "没有提交" },
       );
-    if (
-      platform === "x" &&
-      (await checks.xExisting(data.text).catch(() => null))
-    )
-      throw new Error("X 上已经有这条，不再提交");
-    if (
-      platform === "threads" &&
-      (await checks
-        .threadsExisting(data.text)
-        .catch(() => null))
-    )
-      throw new Error("Threads 主页上已经有这条，不再提交");
+      if (!checked.ok)
+        throw new Error(`${NAMES[platform] ?? platform} 查重失败，没有提交`);
+      if (checked.value)
+        throw new Error(
+          "Instagram 上已经有这一期（定时内容或主页），不再提交",
+        );
+    }
+    if (platform === "x") {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "x",
+        () => checks.xExisting(data.text),
+        { verb: "没有提交" },
+      );
+      if (!checked.ok)
+        throw new Error(`${NAMES[platform] ?? platform} 查重失败，没有提交`);
+      if (checked.value)
+        throw new Error("X 上已经有这条，不再提交");
+    }
+    if (platform === "threads") {
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "threads",
+        () => checks.threadsExisting(data.text),
+        { verb: "没有提交" },
+      );
+      if (!checked.ok)
+        throw new Error(`${NAMES[platform] ?? platform} 查重失败，没有提交`);
+      if (checked.value)
+        throw new Error("Threads 主页上已经有这条，不再提交");
+    }
     if (platform === "youtube") {
-      const rows = await checks
-        .ytRows(data.title)
-        .catch(() => null);
+      const checked = await this.lookupExisting(
+        settings,
+        episode,
+        "youtube",
+        () => checks.ytRows(data.title),
+        {
+          verb: "没有提交",
+          fail: (rows) =>
+            rows == null ? "YouTube Studio 列表没读到" : "",
+        },
+      );
+      if (!checked.ok)
+        throw new Error(`${NAMES[platform] ?? platform} 查重失败，没有提交`);
+      const rows = checked.value;
       if (
         rows &&
         (rows.length > 1 ||
@@ -1075,9 +1159,9 @@ export class PublishActions {
         settings,
         driver,
         checks,
-        () => "",
         platform,
         { state: "filled", tabId: candidates[0] },
+        true,
       );
     } catch (error) {
       this.repo.setTask(
@@ -1098,7 +1182,7 @@ export class PublishActions {
         settings,
         `✅ ${episode.name}\n${
           NAMES[platform] ?? platform
-        }（hub submit）：${STATE_CN[current.state]}${
+        }（maitian submit）：${STATE_CN[current.state]}${
           current.detail ? `，${current.detail}` : ""
         }`,
       );
@@ -1107,6 +1191,9 @@ export class PublishActions {
       detail: current.detail,
       url: current.url,
     };
+    } finally {
+      held.release();
+    }
   }
 
   async syncEpisode(
@@ -1317,7 +1404,10 @@ export class PublishActions {
 
   async collectMetrics(
     episodeId: string,
-    { notifyReport = true }: { notifyReport?: boolean } = {},
+    {
+      notifyReport = true,
+      skip = [],
+    }: { notifyReport?: boolean; skip?: string[] } = {},
   ): Promise<{
     total: number;
     totalDelta: number;
@@ -1329,10 +1419,12 @@ export class PublishActions {
     const project = readProject(episode.dir);
     if (!project) throw new Error("读不到 publish.json");
     const settings = this.settings();
+    const driver = this.driver();
     const collectors = createMetricCollectors(
-      this.driver(),
+      driver,
       settings,
     ) as Record<string, (input: any) => Promise<any>>;
+    const skipSet = new Set(skip);
     const day = dayOf(Date.now());
     const lines: string[] = [];
     let total = 0;
@@ -1342,6 +1434,7 @@ export class PublishActions {
       .getTasks(episodeId)
       .filter(
         (task) =>
+          !skipSet.has(task.platform) &&
           canPublish(task.platform, settings) &&
           collectors[task.platform] &&
           project.platforms?.[task.platform] &&
@@ -1349,7 +1442,6 @@ export class PublishActions {
       );
     if (!tasks.length)
       return { total: 0, totalDelta: 0, lines, collected: 0 };
-    const driver = this.driver();
     await driver.ensure();
     for (const task of tasks) {
       const collector = collectors[task.platform]!;
@@ -1442,7 +1534,7 @@ export class PublishActions {
         }${
           episode.name.split(/[｜|]/)[0]
         }】全平台播放 ${total}${
-          totalDelta ? `（较上次 +${totalDelta}）` : ""
+          totalDelta ? `（较上次 ${totalDelta > 0 ? `+${totalDelta}` : totalDelta}）` : ""
         }\n${lines.join("\n")}${
           boardUrl ? `\n\n看板：${boardUrl}` : ""
         }`,
@@ -1451,7 +1543,7 @@ export class PublishActions {
     return { total, totalDelta, lines, collected };
   }
 
-  async collectAllMetrics(): Promise<{
+  async collectAllMetrics(skip: string[] = []): Promise<{
     episodes: number;
     collected: number;
     total: number;
@@ -1459,7 +1551,7 @@ export class PublishActions {
   }> {
     const settings = this.settings();
     if (settings.accountTrafficAuto === true)
-      await this.collectAccountTraffic().catch((error) => {
+      await this.collectAccountTraffic(skip).catch((error) => {
         console.error(
           "账号作品采集失败：",
           error instanceof Error ? error.message : error,
@@ -1483,11 +1575,12 @@ export class PublishActions {
       try {
         const result = await this.collectMetrics(episode.id, {
           notifyReport: false,
+          skip,
         });
         collected += result.collected;
         total += result.total;
         lines.push(
-          `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】全平台播放 ${result.total}${result.totalDelta ? `（较上次 +${result.totalDelta}）` : ""}\n${result.lines.join("\n")}`,
+          `【${episode.episode ? `${episode.episode} 期 ` : ""}${episode.name.split(/[｜|]/)[0]}】全平台播放 ${result.total}${result.totalDelta ? `（较上次 ${result.totalDelta > 0 ? `+${result.totalDelta}` : result.totalDelta}）` : ""}\n${result.lines.join("\n")}`,
         );
       } catch (error) {
         lines.push(
@@ -1499,7 +1592,9 @@ export class PublishActions {
     }
     if (published.length) {
       const settings = this.settings();
-      const followers = await this.collectFollowers().catch(() => ({}));
+      const followers = await this.collectFollowers(undefined, skip).catch(
+        () => ({}),
+      );
       const followerLine = Object.entries(followers)
         .map(([platform, value]) =>
           typeof value === "object" && value
@@ -1530,305 +1625,17 @@ export class PublishActions {
     };
   }
 
-  async syncSales(
-    { history = true }: { history?: boolean } = {},
-  ): Promise<{
-    days: number;
-    today: string;
-    orders: number;
-    error: string;
-  }> {
-    const settings = this.settings();
-    const site = settings.site;
-    if (!site || site.enabled === false)
-      throw new Error("小鹅通站点未启用");
-    if (site.salesOnly !== true && site.provider !== "xiaoe")
-      throw new Error("当前不是小鹅通销售站点");
-    const owner = randomUUID();
-    const until = Date.now() + 120000;
-    if (!this.repo.acquireSiteLock(owner, until))
-      throw new Error("销售同步正在进行");
-    let failure: Error | null = null;
-    try {
-      const snapshot = await fetchXiaoeSnapshot(
-        this.driver(),
-        settings,
-        { history },
-      );
-      if (!this.repo.siteLockOwned(owner))
-        throw new Error("销售同步租约已过期，请重试");
-      const saved = this.settings().site;
-      if (
-        !saved ||
-        saved.enabled === false ||
-        saved.provider !== "xiaoe" ||
-        saved.shopName !== site.shopName ||
-        String(saved.base ?? "").replace(/\/$/, "") !==
-          String(site.base ?? "").replace(/\/$/, "")
-      )
-        throw new Error("站点配置已变更，请重新同步");
-      if (snapshot.days) {
-        this.repo.saveXiaoeDays(
-          snapshot.days,
-          String(site.shopName),
-        );
-        this.repo.setMeta(
-          "siteHistoryDay",
-          snapshot.today.day,
-        );
-      }
-      this.repo.saveXiaoeLive(
-        snapshot.today,
-        snapshot.orders,
-        String(site.shopName),
-        { ordersError: snapshot.ordersError },
-      );
-      if (snapshot.error)
-        this.repo.setMeta("siteError", snapshot.error);
-      return {
-        days: snapshot.days?.length ?? 0,
-        today: snapshot.today.day,
-        orders: snapshot.orders?.length ?? 0,
-        error: snapshot.error,
-      };
-    } catch (error) {
-      failure =
-        error instanceof Error ? error : new Error(String(error));
-      throw failure;
-    } finally {
-      if (this.repo.getMeta("siteSyncOwner") === owner) {
-        if (failure)
-          this.repo.setMeta(
-            "siteError",
-            failure.message.slice(0, 200),
-          );
-        this.repo.setMeta("siteSyncUntil", "0");
-        this.repo.setMeta("siteSyncOwner", "");
-      }
-    }
-  }
-
-  async testSite(
-    fields: {
-      base?: string;
-      adminPath?: string;
-      dashboardApi?: string;
-    } = {},
-  ): Promise<{
-    ok: boolean;
-    error?: string;
-    summary?: { reg: number; revenue: number };
-  }> {
-    const settings = this.settings();
-    const site = settings.site;
-    if (!site) return { ok: false, error: "请先填写站点地址" };
-    if (site.provider === "xiaoe") {
-      try {
-        const { fetchXiaoe } = await import("./xiaoe.js");
-        await fetchXiaoe(this.driver(), settings);
-        return { ok: true };
-      } catch (error) {
-        return {
-          ok: false,
-          error:
-            error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-    const base = String(
-      fields.base ?? site.base ?? "",
-    ).replace(/\/$/, "");
-    if (!base) return { ok: false, error: "请先填写站点地址" };
-    const admin =
-      base + String(fields.adminPath ?? site.adminPath ?? "/admin");
-    const dashboardApi = String(
-      fields.dashboardApi ??
-        site.dashboardApi ??
-        "/api/admin/dashboard",
-    );
-    try {
-      const data = await this.driver().withTab(
-        admin,
-        (tab) =>
-          this.driver().evaluate(
-            tab,
-            `fetch(${JSON.stringify(dashboardApi)},{credentials:'include'}).then(r=>r.ok?r.json():null).then(x=>x&&({reg:x.registrationTrend,rev:x.revenueTrend}))`,
-          ),
-        { wait: 8000 },
-      );
-      if (!data)
-        return {
-          ok: false,
-          error:
-            "知识站后台接口没有返回数据（管理员登录可能已失效）",
-        };
-      const day = (time: number) =>
-        new Date(time + 8 * 3600e3).toISOString().slice(0, 10);
-      const today = day(Date.now());
-      const cut = day(Date.now() - 6 * 86400e3);
-      const in7 = (value: unknown) => {
-        const key = String(value || "").slice(0, 10);
-        return key >= cut && key <= today;
-      };
-      const reg = (data.reg || [])
-        .filter((row: any) => in7(row.date))
-        .reduce((sum: number, row: any) => sum + (row.count || 0), 0);
-      const revenue = (data.rev || [])
-        .filter((row: any) => in7(row.date))
-        .reduce((sum: number, row: any) => sum + (row.revenue || 0), 0);
-      this.repo.setMeta(
-        "integrations.site.lastTest",
-        JSON.stringify({
-          ok: true,
-          summary: { reg, revenue },
-          ts: new Date().toISOString(),
-        }),
-      );
-      return { ok: true, summary: { reg, revenue } };
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : String(error);
-      this.repo.setMeta(
-        "integrations.site.lastTest",
-        JSON.stringify({
-          ok: false,
-          error: message,
-          ts: new Date().toISOString(),
-        }),
-      );
-      return { ok: false, error: message };
-    }
-  }
-
-  async syncSite(): Promise<{
-    days: number;
-    channels: number;
-    campaigns: number;
-    campaignsOn: boolean;
-  }> {
-    const settings = this.settings();
-    const site = settings.site;
-    if (!site || site.enabled === false)
-      throw new Error("知识站未启用");
-    if (site.salesOnly || site.provider === "xiaoe") {
-      const result = await this.syncSales();
-      return {
-        days: result.days,
-        channels: 0,
-        campaigns: 0,
-        campaignsOn: false,
-      };
-    }
-    if (this.repo.getMeta("siteShopName"))
-      throw new Error(
-        "这个数据库已经按小鹅通建库，改为普通站请使用独立数据库",
-      );
-    const base = String(site.base ?? "").replace(/\/$/, "");
-    const admin = base + String(site.adminPath ?? "/admin");
-    const dashboardApi = String(
-      site.dashboardApi ?? "/api/admin/dashboard",
-    );
-    const driver = this.driver();
-    await driver.ensure();
-    const data = await driver.withTab(
-      admin,
-      (tab) =>
-        driver.evaluate(
-          tab,
-          `fetch(${JSON.stringify(dashboardApi)},{credentials:'include'}).then(r=>r.ok?r.json():null).then(x=>x&&({reg:x.registrationTrend,rev:x.revenueTrend,ch:x.channelStats,camp:x.campaignStats||null}))`,
-        ),
-      { wait: 8000 },
-    );
-    if (!data)
-      throw new Error(
-        "知识站后台接口没有返回数据（管理员登录可能已失效）",
-      );
-    const days: Record<
-      string,
-      {
-        reg: number;
-        vip: number;
-        orders: number;
-        revenue: number;
-      }
-    > = {};
-    for (const row of data.reg || [])
-      days[row.date] = {
-        reg: row.count || 0,
-        vip: row.vipCount || 0,
-        orders: 0,
-        revenue: 0,
-      };
-    for (const row of data.rev || [])
-      Object.assign(
-        (days[row.date] ||= {
-          reg: 0,
-          vip: 0,
-          orders: 0,
-          revenue: 0,
-        }),
-        {
-          orders: row.count || 0,
-          revenue: row.revenue || 0,
-        },
-      );
-    const sourceLabels: Record<string, string> = {
-      twitter: "X",
-      bilibili: "B站",
-      douyin: "抖音",
-      xiaohongshu: "小红书",
-      coze: "Coze 官方",
-      friend: "朋友推荐",
-      youtube: "YouTube",
-      ai_search: "AI 搜索",
-      creator: "创作者推荐",
-      offline: "线下活动",
-      wechat: "微信",
-      wechat_miniapp: "微信小程序",
-      other: "其他渠道",
-      unknown: "未填写",
-    };
-    this.repo.saveSiteDays(
-      Object.entries(days).map(([day, row]) => ({
-        day,
-        ...row,
-      })),
-    );
-    this.repo.saveSiteChannels(
-      (data.ch || []).map((channel: any) => ({
-        source: String(channel.source ?? ""),
-        label:
-          sourceLabels[channel.source] ?? String(channel.source ?? ""),
-        reg: Number(channel.registeredCount || 0),
-        vip: Number(channel.vipCount || 0),
-        orders: Number(channel.orderCount || 0),
-        revenue: Number(channel.revenue || 0),
-      })),
-    );
-    this.repo.saveSiteCampaigns(
-      (data.camp || []).map((campaign: any) => ({
-        campaign: String(campaign.campaign ?? ""),
-        sources: (campaign.sources || []).join(","),
-        reg: Number(campaign.registeredCount || 0),
-        vip: Number(campaign.vipCount || 0),
-        orders: Number(campaign.orderCount || 0),
-        revenue: Number(campaign.revenue || 0),
-      })),
-    );
-    const campaignsOn = Boolean(data.camp);
-    this.repo.setMeta("siteCampaigns", campaignsOn ? "on" : "off");
-    this.repo.setMeta("siteSyncedAt", new Date().toISOString());
-    return {
-      days: Object.keys(days).length,
-      channels: (data.ch || []).length,
-      campaigns: (data.camp || []).length,
-      campaignsOn,
-    };
-  }
-
   async collectAccountTraffic(
     skip: string[] = [],
-  ): Promise<Array<{ id: string; count?: number; error?: string }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      count?: number;
+      matched?: number;
+      matches?: AutoMatchedTaskLink[];
+      error?: string;
+    }>
+  > {
     const settings = this.settings();
     const targets = publishAccountTargets(settings).filter(
       (target) =>
@@ -1843,9 +1650,11 @@ export class PublishActions {
     const result: Array<{
       id: string;
       count?: number;
+      matched?: number;
+      matches?: AutoMatchedTaskLink[];
       error?: string;
     }> = [];
-    const currentTargets = () => publishAccountTargets(settings);
+    const currentTargets = () => publishAccountTargets(this.settings());
     const checkTarget = async (
       target: (typeof targets)[number],
     ) => {
@@ -1922,13 +1731,24 @@ export class PublishActions {
             lock?.owner !== owner
           )
             throw new Error("采集已超时，请重试");
+          const now = new Date().toISOString();
           this.repo.saveAccountVideos(
             target.id,
             rows,
-            new Date().toISOString(),
+            now,
             uid,
           );
-          result.push({ id: target.id, count: rows.length });
+          const matches = autoMatchAccountVideoLinks(
+            this.repo,
+            [{ platform: target.platform, videos: rows }],
+            { now },
+          );
+          result.push({
+            id: target.id,
+            count: rows.length,
+            matched: matches.length,
+            ...(matches.length ? { matches } : {}),
+          });
         } catch (error) {
           const message = String(
             error instanceof Error ? error.message : error,
@@ -1953,22 +1773,29 @@ export class PublishActions {
     skip: string[] = [],
   ): Promise<Record<string, any>> {
     const settings = this.settings();
+    const driver = this.driver();
     const collectors = createFollowerCollectors(
-      this.driver(),
+      driver,
       settings,
     ) as Record<string, () => Promise<any>>;
+    const optedIn = new Set((settings.batches ?? []).flat());
     const disabled = new Set([
       ...(settings.disabled ?? []),
       ...skip,
     ]);
+    const entries = Object.entries(collectors).filter(
+      ([platform]) =>
+        !(
+          ((OPTIONAL_PLATFORMS as readonly string[]).includes(platform) &&
+            !optedIn.has(platform)) ||
+          (only && !only.includes(platform)) ||
+          disabled.has(platform)
+        ),
+    );
+    if (!entries.length) return {};
+    await driver.ensure();
     const output: Record<string, any> = {};
-    for (const [platform, collect] of Object.entries(collectors)) {
-      if (
-        (platform === "zsz" && settings.site?.salesOnly) ||
-        (only && !only.includes(platform)) ||
-        disabled.has(platform)
-      )
-        continue;
+    for (const [platform, collect] of entries) {
       try {
         const result = await collect();
         if (!result) {
@@ -1998,6 +1825,7 @@ export class PublishActions {
     selected: string[],
   ): Promise<Record<string, { ok: boolean; reason?: string }>> {
     const settings = this.settings();
+    const optedIn = new Set((settings.batches ?? []).flat());
     const ids = selected.length
       ? selected
       : [
@@ -2009,9 +1837,7 @@ export class PublishActions {
           "x",
           "instagram",
           "threads",
-          ...((settings.batches ?? []).flat().includes("wechat")
-            ? ["wechat"]
-            : []),
+          ...OPTIONAL_PLATFORMS.filter((platform) => optedIn.has(platform)),
         ].filter((platform) => canPublish(platform, settings));
     const driver = this.driver();
     await driver.ensure();
@@ -2033,24 +1859,7 @@ export class PublishActions {
     ids: string[],
   ): Promise<Record<string, boolean | null>> {
     const settings = this.settings();
-    const pages: Record<string, string> = {
-      wechat: "https://mp.weixin.qq.com/",
-      bilibili:
-        "https://member.bilibili.com/platform/upload/video/frame",
-      xhs: "https://creator.xiaohongshu.com/publish/publish?source=official&target=video",
-      douyin:
-        "https://creator.douyin.com/creator-micro/content/upload",
-      channels:
-        "https://channels.weixin.qq.com/platform/post/create",
-      youtube: "https://studio.youtube.com/",
-      x: "https://x.com/home",
-      instagram: "https://www.instagram.com/",
-      threads: "https://www.threads.com/",
-    };
-    if (settings.site && settings.site.enabled !== false)
-      pages.zsz =
-        String(settings.site.base ?? "").replace(/\/$/, "") +
-        String(settings.site.adminPath ?? "/admin");
+    const pages: Record<string, string> = { ...BASE_LOGIN_PAGES };
     const driver = this.driver();
     await driver.ensure();
     const output: Record<string, boolean | null> = {};
@@ -2061,11 +1870,12 @@ export class PublishActions {
         .withTab(
           page,
           async (tab) => {
-            const info = await (
-              globalThis as any
-            ).chrome.tabs.get(tab);
-            if (/login|passport|signin/i.test(info.url))
-              return false;
+            const url = String(
+              (await driver
+                .evaluate(tab, "String(location.href || '')")
+                .catch(() => "")) ?? "",
+            );
+            if (/login|passport|signin/i.test(url)) return false;
             return !(await driver
               .evaluate(
                 tab,
@@ -2116,47 +1926,6 @@ export class PublishActions {
     return output;
   }
 
-  async checkZsz(
-    episodeId: string,
-  ): Promise<{ state: string; url?: string } | null> {
-    const episode = this.repo.getEpisode(episodeId);
-    if (!episode) return null;
-    const project = readProject(episode.dir);
-    const title = project?.platforms?.zsz?.title;
-    if (!title) return null;
-    const settings = this.settings();
-    const checks = createChecks(this.driver(), settings);
-    const courses = await checks.zszCourses(title).catch(() => []);
-    if (courses.length !== 1) return null;
-    const course = courses[0]!;
-    const base = String(settings.site?.base ?? "").replace(
-      /\/$/,
-      "",
-    );
-    const url =
-      base +
-      String(
-        settings.site?.coursePath ??
-          "/series/{seriesId}?courseId={id}",
-      )
-        .replace("{seriesId}", course.seriesId ?? "")
-        .replace("{id}", course.id ?? course._id ?? "");
-    const published = course.vis === "published";
-    this.repo.setTask(
-      episodeId,
-      "zsz",
-      published ? "published" : "scheduled",
-      published ? "已上线" : "转码中，完成后自动上线",
-      { url },
-    );
-    if (published)
-      await notify(
-        settings,
-        `✅ ${episode.name}\n知识站已经上线\n${url}`,
-      );
-    return { state: published ? "published" : "scheduled", url };
-  }
-
   async startXArticle(episodeId: string): Promise<{
     started: boolean;
     reason?: string;
@@ -2183,6 +1952,7 @@ export class PublishActions {
       settings,
       {
         article: x.article,
+        text: typeof x.text === "string" ? x.text : "",
         video: path.join(
           episode.dir,
           String(project.video ?? "成片.mp4"),
@@ -2190,7 +1960,7 @@ export class PublishActions {
         schedule,
         hubId: episode.id,
       },
-      dataDir(),
+      this.dataDirectory(),
     );
     this.repo.log(
       episode.id,
@@ -2213,36 +1983,22 @@ export class PublishActions {
   }
 
   async openLogin(ids: string[]): Promise<void> {
-    const pages: Record<string, string> = {
-      wechat: "https://mp.weixin.qq.com/",
-      bilibili:
-        "https://member.bilibili.com/platform/upload/video/frame",
-      xhs: "https://creator.xiaohongshu.com/publish/publish?source=official&target=video",
-      douyin:
-        "https://creator.douyin.com/creator-micro/content/upload",
-      channels:
-        "https://channels.weixin.qq.com/platform/post/create",
-      youtube: "https://studio.youtube.com/",
-      x: "https://x.com/home",
-      instagram: "https://www.instagram.com/",
-      threads: "https://www.threads.com/",
-    };
+    const pages: Record<string, string> = { ...BASE_LOGIN_PAGES };
     const settings = this.settings();
-    const site = settings.site;
-    if (site && site.enabled !== false)
-      pages.zsz =
-        String(site.base ?? "").replace(/\/$/, "") +
-        String(site.adminPath ?? "/admin");
     const selected = ids.length
       ? ids
-      : Object.keys(pages).filter(
-          (platform) =>
-            !(settings.disabled ?? []).includes(platform),
+      : Object.keys(pages).filter((platform) =>
+          canPublish(platform, settings),
         );
     const urls = selected
       .map((id) => pages[id])
       .filter((url): url is string => Boolean(url));
     await this.driver().openForLogin(urls);
+  }
+
+  async openPluginStore(): Promise<{ url: string }> {
+    await this.driver().openForLogin([STORE_URL]);
+    return { url: STORE_URL };
   }
 
   async openAccountLogin(id: string): Promise<{ name: string }> {

@@ -17,6 +17,85 @@ const get = (url: string) =>
 
 const SHADOW_TEXT = `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return '';const w=document.createTreeWalker(R,NodeFilter.SHOW_TEXT);let s=[],x;while(x=w.nextNode()){const p=x.parentElement;if(p&&/STYLE|SCRIPT/.test(p.tagName))continue;const v=x.textContent.trim().replace(/\\s+/g,' ');if(v)s.push(v)}return s.join(' | ')})()`;
 
+export function readKuaishouFans(doc: any): number | null {
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  let fansNum: number | null = null;
+  for (const n of Array.from(doc.querySelectorAll("*")) as any[]) {
+    const vue = n.__vue__;
+    if (!vue) continue;
+    const info = vue.$data && vue.$data.personalInfo;
+    const fromCard = info ? count(info.fansCnt) : null;
+    if (fromCard != null) return fromCard;
+    const core =
+      vue._props && vue._props.userInfo && vue._props.userInfo.coreUserInfo;
+    if (fansNum == null && core) fansNum = count(core.fansNum);
+  }
+  return fansNum;
+}
+
+export function readZhihuFollowers(
+  doc: any,
+): { total: number; history: FollowerHistory[] } | null {
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  let total: number | null = null;
+  const seen = new Set<any>();
+  for (const el of Array.from(doc.querySelectorAll("*")) as any[]) {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+    let fiber = key ? el[key] : null;
+    for (let i = 0; i < 16 && fiber && total == null; i++, fiber = fiber.return) {
+      const parent = fiber.return;
+      if (!parent || seen.has(parent)) continue;
+      seen.add(parent);
+      let sib = parent.child;
+      let titled = false;
+      let numVal: number | null = null;
+      for (let g = 0; g < 8 && sib; g++, sib = sib.sibling) {
+        const pr = sib.memoizedProps;
+        if (!pr || typeof pr !== "object") continue;
+        if (pr.title === "关注者总数") titled = true;
+        if (numVal == null) {
+          const n = count(pr.num);
+          if (n != null) numVal = n;
+        }
+      }
+      if (titled && numVal != null) total = numVal;
+    }
+    if (total != null) break;
+  }
+  if (total == null) return null;
+  const history: FollowerHistory[] = [];
+  const days = new Set<string>();
+  for (const el of Array.from(doc.querySelectorAll(".AnalyticsChart")) as any[]) {
+    if (history.length) break;
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+    let fiber = key ? el[key] : null;
+    for (let i = 0; i < 8 && fiber && !history.length; i++, fiber = fiber.return) {
+      const data = fiber.memoizedProps && fiber.memoizedProps.data;
+      if (!Array.isArray(data)) continue;
+      for (const row of data) {
+        if (
+          !row ||
+          typeof row.date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+        )
+          continue;
+        const n = count(row.totalFollow);
+        if (n == null || days.has(row.date)) continue;
+        days.add(row.date);
+        history.push({
+          day: row.date,
+          total: n,
+          gain: count(row.postFollow),
+          loss: count(row.cancelFollow),
+        });
+      }
+    }
+  }
+  return { total, history };
+}
+
 export interface FollowerHistory {
   day: string;
   total?: number | null;
@@ -31,24 +110,10 @@ export interface FollowerResult {
   history: FollowerHistory[];
 }
 
-function siteConfig(settings: PublishSettings) {
-  const raw = settings.site;
-  if (!raw || raw.enabled === false) return null;
-  const base = String(raw.base ?? "").replace(/\/$/, "");
-  return {
-    admin: base + String(raw.adminPath ?? "/admin"),
-    dashboardApi: String(
-      raw.dashboardApi ?? "/api/admin/dashboard",
-    ),
-    salesOnly: raw.salesOnly === true || raw.provider === "xiaoe",
-  };
-}
-
 export function createFollowerCollectors(
   driver: PublishDriver,
   settings: PublishSettings,
 ) {
-  const site = siteConfig(settings);
   return {
     async bilibili(): Promise<FollowerResult | null> {
       const result = await driver.withTab(
@@ -109,6 +174,49 @@ export function createFollowerCollectors(
           })),
         }
       );
+    },
+
+    async kuaishou(): Promise<FollowerResult | null> {
+      const total = await driver.withTab(
+        "https://cp.kuaishou.com/profile",
+        async (tab) => {
+          const expr = `(${readKuaishouFans.toString()})(document)`;
+          for (let i = 0; i < 8; i++) {
+            const n = await driver.evaluate(tab, expr).catch(() => null);
+            if (typeof n === "number") return n;
+            await sleep(1500);
+          }
+          return null;
+        },
+        { wait: 2000 },
+      );
+      return total != null ? { total, history: [] } : null;
+    },
+
+    async zhihu(): Promise<FollowerResult | null> {
+      const read = await driver.withTab(
+        "https://www.zhihu.com/creator/followers",
+        async (tab) => {
+          const expr = `(${readZhihuFollowers.toString()})(document)`;
+          let found: { total: number; history: FollowerHistory[] } | null = null;
+          for (let i = 0; i < 8; i++) {
+            const r = await driver.evaluate(tab, expr).catch(() => null);
+            if (r && typeof r.total === "number") {
+              found = r;
+              if (Array.isArray(r.history) && r.history.length) return r;
+            }
+            await sleep(1500);
+          }
+          return found;
+        },
+        { wait: 2000 },
+      );
+      return read && read.total != null
+        ? {
+            total: read.total,
+            history: Array.isArray(read.history) ? read.history : [],
+          }
+        : null;
     },
 
     async channels(): Promise<FollowerResult | null> {
@@ -275,32 +383,6 @@ export function createFollowerCollectors(
       );
       const total = num(text);
       return total != null ? { total, history: [] } : null;
-    },
-
-    async zsz(): Promise<FollowerResult | null> {
-      if (!site || site.salesOnly) return null;
-      const result = await driver.withTab(site.admin, (tab) =>
-        driver.evaluate(
-          tab,
-          `${get(site.dashboardApi)}.then(x=>({total:x.funnel.totalRegistered,trend:x.registrationTrend||[]}))`,
-        ),
-      );
-      return (
-        result &&
-        result.total != null && {
-          total: result.total,
-          todayNet:
-            (result.trend[result.trend.length - 1] || {}).count || 0,
-          history: result.trend
-            .slice(0, -1)
-            .map((row: any) => ({
-              day: row.date,
-              net: row.count,
-              gain: row.count,
-              loss: 0,
-            })),
-        }
-      );
     },
   };
 }

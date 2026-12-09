@@ -15,7 +15,13 @@ import { pluginInfo } from "../src/plugin.js";
 let dir: string | undefined;
 
 afterEach(() => {
-  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  if (dir)
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   dir = undefined;
 });
 
@@ -142,7 +148,8 @@ fs.appendFileSync(text, "\\nSTARTED:" + hub);
   const job = await startArticleJob(
     settings,
     {
-      article: "长文正文",
+      article: "长文草稿标题",
+      text: "引用长文的视频帖文案",
       video: path.join(dir, "成片.mp4"),
       schedule: "2026-12-01T18:00:00+08:00",
       hubId: "article-test",
@@ -157,9 +164,10 @@ fs.appendFileSync(text, "\\nSTARTED:" + hub);
     !fs.readFileSync(job.textFile, "utf8").includes("STARTED:")
   )
     await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(fs.readFileSync(job.textFile, "utf8")).toContain(
-    "STARTED:article-test",
-  );
+  const written = fs.readFileSync(job.textFile, "utf8");
+  expect(written).toContain("引用长文的视频帖文案");
+  expect(written).not.toContain("长文草稿标题");
+  expect(written).toContain("STARTED:article-test");
   db.close();
 });
 

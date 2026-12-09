@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { DOUYIN_CARD } from "./account-collectors.js";
 import type { PublishSettings } from "./config.js";
 import { PublishDriver, sleep } from "./driver.js";
 
@@ -38,6 +39,146 @@ export const thActionsJs = `(()=>{const L=${J(TH_ACTIONS)};const o={};let hit=0;
       for(const [k,ls] of Object.entries(L)){const s=[...document.querySelectorAll('svg')].find(s=>ls.includes(s.getAttribute('aria-label')||(s.querySelector('title')||{}).textContent||''));const b=s&&s.closest('[role=button],button');if(!b){o[k]=null;continue}hit++;o[k]=b.innerText.trim()||'0'}
       return hit?o:null})()`;
 
+const kuaishouCount = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value)
+    : null;
+
+export interface KuaishouVideoCard {
+  workId: string;
+  playCount: number | null;
+  likeCount: number | null;
+  commentCount: number | null;
+}
+
+export function readKuaishouVideoCards(doc: any): KuaishouVideoCard[] {
+  const idFromSrc = (src: unknown) => {
+    const match = String(src || "").match(/[?&]clientCacheKey=([^&#]+)/);
+    if (!match) return "";
+    let raw = match[1]!;
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      raw = match[1]!;
+    }
+    raw = raw.replace(/_cccev2\.jpg$/, "");
+    return /^3x[a-z0-9]+$/i.test(raw) ? raw : "";
+  };
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  const out: KuaishouVideoCard[] = [];
+  for (const el of Array.from(doc.querySelectorAll(".video-item")) as any[]) {
+    const vue = el.__vue__;
+    const info =
+      (vue && (vue.videoInfo || (vue.$props && vue.$props.videoInfo))) || null;
+    const img = el.querySelector("img.video-item__cover__img");
+    const workId =
+      (info && info.workId) ||
+      idFromSrc(img && (img.getAttribute("src") || img.src)) ||
+      "";
+    out.push({
+      workId: String(workId || ""),
+      playCount: info ? count(info.playCount) : null,
+      likeCount: info ? count(info.likeCount) : null,
+      commentCount: info ? count(info.commentCount) : null,
+    });
+  }
+  return out;
+}
+
+export function kuaishouMetricsFromCards(
+  cards: KuaishouVideoCard[] | null | undefined,
+  id: string,
+): { views: number | null; likes: number | null; comments: number | null } | null {
+  if (!id || !Array.isArray(cards)) return null;
+  const card = cards.find((c) => c && c.workId === id);
+  if (!card) return null;
+  return {
+    views: card.playCount ?? null,
+    likes: card.likeCount ?? null,
+    comments: card.commentCount ?? null,
+  };
+}
+
+export const kuaishouShareJs = `(async () => {
+  const count = () => { for (const n of document.querySelectorAll('*')) { const vue = n.__vue__; const list = vue && vue._props && vue._props.workOverview && vue._props.workOverview.trendList; if (!list || !list.find) continue; const item = list.find((t) => t && t.enName === 'SHARE_CNT'); if (item && typeof item.sumCount === 'number' && Number.isFinite(item.sumCount)) return Math.round(item.sumCount); } return null; };
+  for (let i = 0; i < 20; i++) { const tab = [...document.querySelectorAll('.tab')].find((n) => ((n.textContent || '').trim()) === '互动效果'); if (tab) tab.click(); const n = count(); if (n != null) return n; await new Promise((r) => setTimeout(r, 300)); }
+  return null; })()`;
+
+export function zhihuPinId(url: unknown): string {
+  return (String(url || "").match(/\/pin\/(\d+)/) || [])[1] || "";
+}
+
+export interface ZhihuStatisticCard {
+  title: string;
+  number: number | null;
+}
+
+export function readZhihuStatisticCards(doc: any): ZhihuStatisticCard[] {
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;
+  const out: ZhihuStatisticCard[] = [];
+  for (const el of Array.from(doc.querySelectorAll(".StatisticCard")) as any[]) {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+    let fiber = key ? el[key] : null;
+    let props: any = null;
+    for (let i = 0; i < 12 && fiber; i++, fiber = fiber.return) {
+      const pr = fiber.memoizedProps;
+      if (pr && typeof pr.title === "string" && "number" in pr) {
+        props = pr;
+        break;
+      }
+    }
+    out.push({
+      title: props ? props.title : "",
+      number: props ? count(props.number) : null,
+    });
+  }
+  return out;
+}
+
+const ZHIHU_FIELDS: Record<string, keyof CollectedMetric> = {
+  播放总量: "views",
+  赞同总数: "likes",
+  评论总量: "comments",
+  收藏总量: "favorites",
+  转发总数: "shares",
+};
+const ZHIHU_EXTRA: Record<string, string> = {
+  喜欢总量: "喜欢总量",
+  分享总量: "分享总量",
+};
+
+export function zhihuMetricsFromCards(
+  cards: ZhihuStatisticCard[] | null | undefined,
+): CollectedMetric | null {
+  if (!Array.isArray(cards)) return null;
+  const by = new Map<string, number | null>();
+  for (const card of cards) {
+    if (!card || typeof card.title !== "string" || !card.title || by.has(card.title))
+      continue;
+    by.set(card.title, card.number ?? null);
+  }
+  const known = [...Object.keys(ZHIHU_FIELDS), ...Object.keys(ZHIHU_EXTRA)];
+  if (!known.some((label) => by.has(label))) return null;
+  const out: CollectedMetric = {
+    views: null,
+    likes: null,
+    comments: null,
+    favorites: null,
+    shares: null,
+  };
+  for (const [label, key] of Object.entries(ZHIHU_FIELDS)) {
+    (out as any)[key] = by.has(label) ? by.get(label) : null;
+  }
+  const extra: Record<string, number | null> = {};
+  for (const [label, key] of Object.entries(ZHIHU_EXTRA)) {
+    if (by.has(label)) extra[key] = by.get(label) ?? null;
+  }
+  if (Object.keys(extra).length) out.extra = extra;
+  return out;
+}
+
 export interface CollectedMetric {
   views: number | null;
   likes?: number | null;
@@ -47,22 +188,10 @@ export interface CollectedMetric {
   extra?: Record<string, unknown>;
 }
 
-function siteConfig(settings: PublishSettings) {
-  const raw = settings.site;
-  if (!raw || raw.enabled === false) return null;
-  const base = String(raw.base ?? "").replace(/\/$/, "");
-  return {
-    admin: base + String(raw.adminPath ?? "/admin"),
-    coursesApi: String(raw.coursesApi ?? "/api/courses?admin=1"),
-    salesOnly: raw.salesOnly === true || raw.provider === "xiaoe",
-  };
-}
-
 export function createMetricCollectors(
   driver: PublishDriver,
-  settings: PublishSettings,
+  _settings?: PublishSettings,
 ) {
-  const site = siteConfig(settings);
   return {
     async bilibili({ url, p }: { url?: string; p: any }) {
       const bvid = idOf(url, /video\/(BV\w+)/);
@@ -120,7 +249,7 @@ export function createMetricCollectors(
             !(await driver
               .evaluate(
                 tab,
-                `document.querySelectorAll('[class*=video-card-info]').length`,
+                `document.querySelectorAll(${J(DOUYIN_CARD)}).length`,
               )
               .catch(() => 0));
             index++
@@ -129,7 +258,7 @@ export function createMetricCollectors(
           await sleep(1500);
           return driver.evaluate(
             tab,
-            `(()=>{for(const c of document.querySelectorAll('[class*=video-card-info]')){const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));let f=c[k];for(let i=0;i<25&&f;i++,f=f.return){const pr=f.memoizedProps;if(!pr)continue;const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);if(v){if((${J(id)}&&v.aweme_id===${J(id)})||v.item_title===${J(p.title)})return v.statistics||null;break;}}}return null})()`,
+            `(()=>{for(const c of document.querySelectorAll(${J(DOUYIN_CARD)})){const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));let f=c[k];for(let i=0;i<25&&f;i++,f=f.return){const pr=f.memoizedProps;if(!pr)continue;const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);if(v){if((${J(id)}&&v.aweme_id===${J(id)})||v.item_title===${J(p.title)})return v.statistics||null;break;}}}return null})()`,
           );
         },
         { wait: 6000 },
@@ -143,6 +272,60 @@ export function createMetricCollectors(
           shares: stat.share_count,
         }
       );
+    },
+
+    async kuaishou({ url }: { url?: string }) {
+      const id = idOf(url, /short-video\/([\w-]+)/);
+      if (!id) return null;
+      const cards = await driver.withTab(
+        "https://cp.kuaishou.com/article/manage/video",
+        async (tab) => {
+          const expr = `(${readKuaishouVideoCards.toString()})(document)`;
+          let found: KuaishouVideoCard[] | null = null;
+          for (let i = 0; i < 8 && !(found && found.length); i++) {
+            found = await driver.evaluate(tab, expr);
+            if (found && found.length) break;
+            await sleep(1000);
+          }
+          return found;
+        },
+        { wait: 2000 },
+      );
+      const base = kuaishouMetricsFromCards(cards, id);
+      if (!base) return null;
+      let shares: unknown = null;
+      try {
+        shares = await driver.withTab(
+          `https://cp.kuaishou.com/statistics/article/detail/${encodeURIComponent(id)}`,
+          (tab) => driver.evaluate(tab, kuaishouShareJs),
+          { wait: 2000 },
+        );
+      } catch {
+        shares = null;
+      }
+      return { ...base, shares: kuaishouCount(shares) };
+    },
+
+    async zhihu({ url }: { url?: string }) {
+      const id = zhihuPinId(url);
+      if (!id) return null;
+      const expr = `(${readZhihuStatisticCards.toString()})(document)`;
+      const page = `https://www.zhihu.com/creator/analytics/work/pin/${id}`;
+      const cards = await driver.withTab(
+        page,
+        async (tab) => {
+          let found: ZhihuStatisticCard[] | null = null;
+          for (let i = 0; i < 8; i++) {
+            found = await driver.evaluate(tab, expr);
+            if (found && found.some((c) => c && c.title === "播放总量"))
+              return found;
+            await sleep(1000);
+          }
+          return found;
+        },
+        { wait: 2000 },
+      );
+      return zhihuMetricsFromCards(cards);
     },
 
     async channels({ p }: { p: any }) {
@@ -288,18 +471,6 @@ export function createMetricCollectors(
         shares: num(metric.reposts),
         extra: { 分享: num(metric.shares) },
       };
-    },
-
-    async zsz({ url, p }: { url?: string; p: any }) {
-      const id = idOf(url, /courseId=(\w+)/);
-      if (!site || site.salesOnly) return null;
-      const course = await driver.withTab(site.admin, (tab) =>
-        driver.evaluate(
-          tab,
-          `fetch(${J(site.coursesApi)},{credentials:'include'}).then(r=>r.json()).then(x=>{const c=(x.courses||[]).find(c=>c._id===${J(id)}||c.title===${J(p.title)});return c?{views:c.viewCount||0}:null})`,
-        ),
-      );
-      return course && { views: course.views };
     },
   };
 }

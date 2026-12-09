@@ -9,6 +9,7 @@ export const X_ARTICLE_LEAD_MINUTES = 25;
 
 export interface ArticleOptions {
   article: string;
+  text?: string;
   video: string;
   schedule: string;
   hubId: string;
@@ -96,7 +97,7 @@ export async function startArticleJob(
     logDir,
     `x-article-${options.hubId}.txt`,
   );
-  fs.writeFileSync(textFile, options.article);
+  fs.writeFileSync(textFile, options.text ?? "");
   if (deps.ensureBridge) await deps.ensureBridge();
   else await new PublishBridge(settings).ensureBridge();
   if (deps.openPanel) deps.openPanel();

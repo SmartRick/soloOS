@@ -1,4 +1,5 @@
 import type { PublishSettings } from "./config.js";
+import { tunnelBoardUrl } from "./tunnel-url.js";
 
 const COLOR: Array<[RegExp, string]> = [
   [/^(✅|🎉)/, "green"],
@@ -13,7 +14,7 @@ const COLOR: Array<[RegExp, string]> = [
 ];
 
 const PLAT =
-  /^(B站|小红书|抖音|视频号|YouTube|X|知识站)：([^（(\s]+)(?:[（(](.*)[)）])?\s*(https?:\/\/\S+)?\s*$/;
+  /^(B站|小红书|抖音|视频号|快手|知乎|公众号|YouTube|X|Instagram|Threads)：([^（(\s]+)(?:[（(](.*)[)）])?\s*(https?:\/\/\S+)?\s*$/;
 
 const STATE_COLOR = (state: string): string =>
   /已发布|已上线/.test(state)
@@ -96,10 +97,7 @@ export function toCard(text: string, settings: PublishSettings) {
   flushRows();
   if (!elements.length)
     elements.push({ tag: "markdown", content: link(head) });
-  const url =
-    typeof settings.tunnel?.url === "string"
-      ? settings.tunnel.url
-      : "";
+  const url = tunnelBoardUrl(settings.tunnel);
   elements.push({ tag: "hr" });
   elements.push({
     tag: "note",
@@ -158,9 +156,39 @@ async function post(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   });
-  return response
-    .json()
-    .catch(() => ({})) as Promise<Record<string, any>>;
+  const raw = await response.text().catch(() => "");
+  let parsed: Record<string, any> | null = null;
+  if (raw) {
+    try {
+      const value = JSON.parse(raw);
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        parsed = value as Record<string, any>;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    return {
+      ...(parsed ?? {}),
+      code:
+        parsed && typeof parsed.code === "number" && parsed.code !== 0
+          ? parsed.code
+          : response.status,
+      msg:
+        (parsed?.msg && String(parsed.msg)) ||
+        `HTTP ${response.status}${raw ? `: ${raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)}` : ""}`,
+    };
+  }
+  if (!parsed) {
+    return {
+      code: -1,
+      msg: raw
+        ? `Webhook 返回非 JSON 响应：${raw.slice(0, 120)}`
+        : "Webhook 返回空响应",
+    };
+  }
+  return parsed;
 }
 
 export async function notify(
@@ -197,6 +225,7 @@ export async function notify(
 
 export async function testFeishu(
   webhook: string,
+  message?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!webhook) return { ok: false, error: "先填 webhook" };
   try {
@@ -204,7 +233,9 @@ export async function testFeishu(
       {
         msg_type: "text",
         content: {
-          text: "麦田 · 集成测试 ✅\n这是一条从系统页发出的测试消息。",
+          text:
+            message?.trim() ||
+            "麦田 · 集成测试 ✅\n这是一条从系统页发出的测试消息。",
         },
       },
       webhook,

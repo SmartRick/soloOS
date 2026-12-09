@@ -5,28 +5,10 @@ import { PublishDriver, sleep } from "./driver.js";
 const J = JSON.stringify;
 const firstLine = (text: string) => text.split("\n")[0]!.trim();
 
-function siteConfig(settings: PublishSettings) {
-  const site = settings.site;
-  if (!site || site.enabled === false) return null;
-  const base = String(site.base ?? "").replace(/\/$/, "");
-  return {
-    admin: base + String(site.adminPath ?? "/admin"),
-    coursesApi: String(site.coursesApi ?? "/api/courses?admin=1"),
-    salesOnly: site.salesOnly === true || site.provider === "xiaoe",
-    courseUrl: (course: { seriesId?: string; id?: string; _id?: string }) =>
-      base +
-      String(site.coursePath ?? "/series/{seriesId}?courseId={id}")
-        .replace("{seriesId}", course.seriesId ?? "")
-        .replace("{id}", course.id ?? course._id ?? ""),
-  };
-}
-
 export function createChecks(
   driver: PublishDriver,
-  settings: PublishSettings,
+  _settings?: PublishSettings,
 ) {
-  const site = siteConfig(settings);
-
   const checks = {
     async xExisting(text: string) {
       const first = firstLine(text);
@@ -275,16 +257,6 @@ export function createChecks(
       };
     },
 
-    async zszCourses(title: string) {
-      if (!site || site.salesOnly) return [];
-      return driver.withTab(site.admin, (tab) =>
-        driver.evaluate(
-          tab,
-          `fetch(${J(site.coursesApi)},{credentials:'include'}).then(r=>r.json()).then(d=>(d.courses||[]).filter(c=>c.title===${J(title)}).map(c=>({id:c._id,vis:c.visibilityStatus,seriesId:c.seriesId})))`,
-        ),
-      );
-    },
-
     async douyinTopics(tabId: number) {
       return driver.evaluate(
         tabId,
@@ -357,9 +329,7 @@ export function createChecks(
       scheduleIso: string | null,
     ) {
       const head = [...firstLine(caption)].slice(0, 30).join("");
-      const scheduled = await checks
-        .igScheduled(caption, scheduleIso)
-        .catch(() => null);
+      const scheduled = await checks.igScheduled(caption, scheduleIso);
       if (scheduled) return scheduled;
       return driver.withTab(
         "https://www.instagram.com/",

@@ -52,14 +52,15 @@ interface Pending {
   timer?: NodeJS.Timeout;
 }
 
+const owners = new Map<number, Connection>();
+let nextTab = 1000;
+
 class Connection {
   private ws: any = null;
   private seq = 0;
   private readonly waiting = new Map<number, Pending>();
   private readonly tabs = new Map<number, TabEntry>();
   private readonly byTarget = new Map<string, number>();
-  private readonly owners = new Map<number, any>();
-  private nextTab = 1000;
   private connecting: Promise<void> | null = null;
 
   constructor(
@@ -202,7 +203,7 @@ class Connection {
         const tab = this.byTarget.get(message.params.targetId);
         if (tab != null) {
           this.tabs.delete(tab);
-          this.owners.delete(tab);
+          owners.delete(tab);
           this.byTarget.delete(message.params.targetId);
         }
       }
@@ -214,7 +215,7 @@ class Connection {
         pending.reject(new Error("专用 Chrome 断开了"));
       }
       this.waiting.clear();
-      for (const id of this.tabs.keys()) this.owners.delete(id);
+      for (const id of this.tabs.keys()) owners.delete(id);
       this.tabs.clear();
       this.byTarget.clear();
     };
@@ -279,10 +280,10 @@ class Connection {
   private registerTab(targetId: string): number {
     let id = this.byTarget.get(targetId);
     if (id == null) {
-      id = this.nextTab++;
+      id = nextTab++;
       this.tabs.set(id, { targetId });
       this.byTarget.set(targetId, id);
-      this.owners.set(id, this.api);
+      owners.set(id, this);
     }
     return id;
   }
@@ -309,7 +310,7 @@ class Connection {
       pending.reject(new Error("专用 Chrome 连接已关闭"));
     }
     this.waiting.clear();
-    for (const id of this.tabs.keys()) this.owners.delete(id);
+    for (const id of this.tabs.keys()) owners.delete(id);
     this.tabs.clear();
     this.byTarget.clear();
   }
@@ -330,10 +331,10 @@ class Connection {
             "Target.createTarget",
             { url: url || "about:blank", background: !active },
           );
-          const id = connection.nextTab++;
+          const id = nextTab++;
           connection.tabs.set(id, { targetId });
           connection.byTarget.set(targetId, id);
-          connection.owners.set(id, connection.api);
+          owners.set(id, connection);
           return { id, url, windowId: 1 };
         },
         async get(id: number) {
@@ -371,7 +372,7 @@ class Connection {
               .catch(() => {});
             connection.tabs.delete(id);
             connection.byTarget.delete(tab.targetId);
-            connection.owners.delete(id);
+            owners.delete(id);
           }
         },
       },
@@ -381,8 +382,14 @@ class Connection {
           await connection.connect();
           await connection.session(tabId);
         },
-        async detach() {
-          // Sessions are left attached; the helper may submit after this.
+        async detach({ tabId }: { tabId?: number } = {}) {
+          if (tabId == null) return;
+          const tab = connection.tabs.get(tabId);
+          if (!tab?.sessionId) return;
+          await connection.raw("Target.detachFromTarget", {
+            sessionId: tab.sessionId,
+          });
+          delete tab.sessionId;
         },
         async sendCommand(
           { tabId }: any,
@@ -452,11 +459,46 @@ export function closeConnection(): void {
   connections.clear();
 }
 
-export const chrome: any = new Proxy(
-  {},
-  {
-    get(_target, property) {
-      return current().chrome[property as string];
+export const chrome: any = {
+  runtime: { id: "publish-hub" },
+  scripting: {
+    executeScript: async () => {
+      throw new Error("专用 Chrome 里不支持 scripting");
     },
   },
-);
+  tabs: {
+    create: (opts: any) => current().chrome.chrome.tabs.create(opts),
+    get: (id: number) => (owners.get(id) ?? current()).chrome.chrome.tabs.get(id),
+    query: (opts: any) => current().chrome.chrome.tabs.query(opts),
+    update: (id: number, opts?: any) =>
+      (owners.get(id) ?? current()).chrome.chrome.tabs.update(id, opts),
+    remove: async (ids: number | number[]) => {
+      for (const id of ([] as number[]).concat(ids)) {
+        const owner = owners.get(id);
+        if (owner) await owner.chrome.chrome.tabs.remove(id);
+      }
+    },
+  },
+  debugger: {
+    onDetach: { addListener() {} },
+    attach: (target: { tabId?: number } = {}) =>
+      ((target.tabId != null && owners.get(target.tabId)) || current()).chrome.chrome.debugger.attach(
+        target,
+      ),
+    detach: async (target: { tabId?: number } = {}) => {
+      if (target.tabId == null) return;
+      const owner = owners.get(target.tabId);
+      if (owner) await owner.chrome.chrome.debugger.detach(target);
+    },
+    sendCommand: (
+      target: { tabId?: number } = {},
+      method: string,
+      params: Record<string, unknown> = {},
+    ) =>
+      ((target.tabId != null && owners.get(target.tabId)) || current()).chrome.chrome.debugger.sendCommand(
+        target,
+        method,
+        params,
+      ),
+  },
+};

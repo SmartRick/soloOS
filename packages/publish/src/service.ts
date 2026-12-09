@@ -33,7 +33,6 @@ export interface PublishOverview {
   totalViews: number;
   latestEpisodes: PublishEpisodeView[];
   followers: PublishFollowerView[];
-  site: ReturnType<PublishRepository["siteDaily"]>;
   recentLogs: Array<{
     ts: string;
     episodeId: string;
@@ -75,11 +74,6 @@ export class PublishService {
     return {
       configured: this.config.isConfigured(),
       settings,
-      legacyConfigPath: this.config.legacyPath(),
-      legacyDbPath: this.config.legacyDbPath(),
-      legacyConfigExists: this.config.legacyFileExists(),
-      legacyDbExists: this.repo.getMeta("legacyDbImportedAt") != null,
-      legacyImportedAt: this.repo.getMeta("legacyDbImportedAt"),
       counts: this.repo.counts(),
     };
   }
@@ -128,7 +122,6 @@ export class PublishService {
       totalViews,
       latestEpisodes: views.slice(0, 6),
       followers,
-      site: this.repo.siteDaily(30),
       recentLogs,
     };
   }
@@ -183,28 +176,6 @@ export class PublishService {
         if (!row.episode.schedule) return false;
         return Date.parse(row.episode.schedule) >= Date.now();
       }),
-    };
-  }
-
-  sales() {
-    const days = this.repo.siteDaily(30);
-    const orders = this.repo.siteOrders(30);
-    const channels = this.repo.siteChannels();
-    const total = (key: keyof (typeof days)[number]) =>
-      days.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
-    return {
-      days,
-      orders,
-      channels,
-      totals: {
-        reg: total("reg"),
-        vip: total("vip"),
-        orders: total("orders"),
-        revenue: total("revenue"),
-        refund: total("refund"),
-        paidUsers: total("paidUsers"),
-        visitors: total("visitors"),
-      },
     };
   }
 

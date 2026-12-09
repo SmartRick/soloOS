@@ -19,22 +19,47 @@ export async function validateProject(
   const files = new Set<string>();
   const walk = (current: string) => {
     for (const name of fs.readdirSync(current)) {
+      if (name.startsWith(".")) continue;
       const file = path.join(current, name);
-      if (fs.statSync(file).isDirectory()) walk(file);
-      else
-        files.add(
-          path.relative(directory, file).split(path.sep).join("/"),
-        );
+      try {
+        const stat = fs.statSync(file);
+        if (stat.isDirectory()) walk(file);
+        else
+          files.add(
+            path.relative(directory, file).split(path.sep).join("/"),
+          );
+      } catch {
+        // Ignore broken symlinks or inaccessible transient files.
+      }
     }
   };
   walk(directory);
+  const registerAbsRef = (candidate: unknown) => {
+    if (typeof candidate !== "string" || !candidate.trim()) return;
+    if (!path.isAbsolute(candidate)) return;
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        files.add(candidate);
+      }
+    } catch {
+      // Ignore unreadable external reference; validate() will report it missing.
+    }
+  };
+  registerAbsRef(project.video);
+  registerAbsRef(project.subtitle);
+  for (const coverPath of Object.values(project.covers || {})) {
+    registerAbsRef(coverPath);
+  }
+  for (const platform of Object.values(project.platforms || {}) as Array<any>) {
+    registerAbsRef(platform?.video);
+  }
   const { errors, warnings } = validate(project, files);
   if (project.video && files.has(project.video)) {
     try {
-      const descriptor = fs.openSync(
-        path.join(directory, project.video),
-        "r",
-      );
+      const videoFile = path.isAbsolute(project.video)
+        ? project.video
+        : path.join(directory, project.video);
+      const descriptor = fs.openSync(videoFile, "r");
       const buffer = Buffer.alloc(1 << 16);
       fs.readSync(descriptor, buffer, 0, buffer.length, 0);
       fs.closeSync(descriptor);

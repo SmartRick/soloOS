@@ -11,8 +11,8 @@ import type {
   PublishConfigService,
   PublishSettings,
 } from "./config.js";
-import { PublishReviewService, type PublishReviewResult } from "./review.js";
-import { buildSalesSummary } from "./sales.js";
+import { PublishReviewService } from "./review.js";
+import { pluginInfo, STORE_URL, workspacePluginInfo } from "./plugin.js";
 import { publishAccountTargets } from "./accounts.js";
 
 const NAMES: Record<string, string> = {
@@ -20,12 +20,13 @@ const NAMES: Record<string, string> = {
   xhs: "小红书",
   douyin: "抖音",
   channels: "视频号",
+  kuaishou: "快手",
+  zhihu: "知乎",
   youtube: "YouTube",
   x: "X",
   instagram: "Instagram",
   threads: "Threads",
   wechat: "公众号",
-  zsz: "知识站",
 };
 
 const ACTION_CN: Record<string, string> = {
@@ -62,20 +63,6 @@ const STATE_CN: Record<string, string> = {
   stopped: "已停止",
   skipped: "已跳过",
 };
-
-function siteActive(
-  site: Record<string, unknown> | null | undefined,
-): boolean {
-  return Boolean(site && site.enabled !== false);
-}
-
-function siteSales(
-  site: Record<string, unknown> | null | undefined,
-): boolean {
-  return Boolean(
-    site && (site.salesOnly === true || site.provider === "xiaoe"),
-  );
-}
 
 const DAY = 864e5;
 const MIME: Record<string, string> = {
@@ -129,7 +116,6 @@ export interface LegacyPublishReview {
     rows: Array<{ p: string; views: number }>;
   } | null;
   fans: number;
-  conv: PublishReviewResult["conv"];
 }
 
 export interface LegacyPublishEpisode {
@@ -148,10 +134,6 @@ export interface LegacyPublishEpisode {
   tasks: LegacyPublishTask[];
   views: number;
   inter: number;
-  campaign: string;
-  siteOn: boolean;
-  siteSalesOnly: boolean;
-  siteName: string;
   platforms: string[];
   reviews?: LegacyPublishReview[];
   samples?: PublishSample[];
@@ -215,7 +197,6 @@ export class PublishLegacyService {
 
   traffic() {
     const settings = this.config.get();
-    const site = settings.site;
     let accountTraffic:
       | (ReturnType<PublishRepository["accountTraffic"]> & {
           accounts: Array<{
@@ -264,9 +245,6 @@ export class PublishLegacyService {
         views: sample.views,
       })),
       platforms: this.platforms(),
-      siteOn: siteActive(site),
-      siteSalesOnly: siteActive(site) && siteSales(site),
-      siteName: siteActive(site) ? String(site?.name ?? "") : "",
       accountTraffic,
       accountError,
       now: new Date().toISOString(),
@@ -280,6 +258,8 @@ export class PublishLegacyService {
       "douyin",
       "xhs",
       "channels",
+      "kuaishou",
+      "zhihu",
       "youtube",
       "x",
       "instagram",
@@ -325,31 +305,6 @@ export class PublishLegacyService {
       .filter((row): row is NonNullable<typeof row> => Boolean(row));
     const sum = (key: "total" | "today" | "week") =>
       platforms.reduce((total, row) => total + row[key], 0);
-    const site = settings.site;
-    const activeSite = siteActive(site);
-    const siteDay =
-      activeSite && siteSales(site)
-        ? (this.repo.siteDaily(400).at(-1)?.day ?? today)
-        : today;
-    const days = activeSite
-      ? this.repo
-          .siteDaily(400)
-          .filter(
-            (day) => day.day >= ago(siteDay, 6) && day.day <= siteDay,
-          )
-      : [];
-    const salesTotal = (key: "orders" | "revenue" | "refund") =>
-      days.length === 7 &&
-      days.every((day) => day[key] != null && Number.isFinite(day[key]))
-        ? days.reduce(
-            (total, day) =>
-              total + Math.round((day[key] as number) * 100),
-            0,
-          ) / 100
-        : null;
-    const revenue = salesTotal("revenue");
-    const refund = salesTotal("refund");
-    const zsz = stat("zsz");
     const published = this.repo
       .episodes()
       .filter(
@@ -385,111 +340,14 @@ export class PublishLegacyService {
             ),
           }
         : null,
-      site: activeSite
-        ? siteSales(site)
-          ? {
-              name: site?.name ?? "",
-              salesOnly: true,
-              dataThrough: days.length ? siteDay : null,
-              orders: salesTotal("orders"),
-              revenue,
-              refund,
-              net:
-                revenue != null && refund != null
-                  ? Math.round((revenue - refund) * 100) / 100
-                  : null,
-            }
-          : {
-              name: site?.name ?? "",
-              users: zsz?.total ?? null,
-              reg: days.reduce(
-                (total, day) => total + (day.reg ?? 0),
-                0,
-              ),
-              vip: days.reduce(
-                (total, day) => total + (day.vip ?? 0),
-                0,
-              ),
-              revenue: days.reduce(
-                (total, day) => total + (day.revenue ?? 0),
-                0,
-              ),
-            }
-        : null,
+      site: null,
       metricsDay: this.repo.getMeta("metricsDay") ?? "",
-      now: new Date().toISOString(),
-    };
-  }
-
-  convert() {
-    const settings = this.config.get();
-    const site = settings.site;
-    const siteOn = siteActive(site);
-    const siteSalesOnly = siteOn && siteSales(site);
-    const days = this.repo.siteDaily(400);
-    const sales =
-      siteOn && siteSalesOnly
-        ? buildSalesSummary({
-            days: days.map((day) => ({
-              day: day.day,
-              orders: day.orders,
-              revenue: day.revenue,
-              refund: day.refund,
-            })),
-            orders: this.repo.siteOrders(100),
-            syncedAt: this.repo.getMeta("siteLiveSyncedAt"),
-            ordersSyncedAt: this.repo.getMeta("siteOrdersSyncedAt"),
-            error: this.repo.getMeta("siteError") ?? "",
-            ordersError: this.repo.getMeta("siteOrdersError") ?? "",
-          })
-        : null;
-    return {
-      episodes: this.repo
-        .episodes()
-        .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
-        .map((episode) => this.view(episode)),
-      siteOn,
-      siteSalesOnly,
-      siteName: siteOn ? String(site?.name ?? "") : "",
-      siteLogo: siteOn && Boolean(site?.logo),
-      learn: settings.learnLinks === false ? "" : LEARN_URL,
-      site: {
-        days,
-        channels: siteOn && !siteSalesOnly ? this.repo.siteChannels() : [],
-        campaigns:
-          siteOn && !siteSalesOnly ? this.repo.siteCampaigns() : [],
-        campaignsOn:
-          siteOn && !siteSalesOnly &&
-          this.repo.getMeta("siteCampaigns") === "on",
-        ...(sales ? { sales } : {}),
-      },
       now: new Date().toISOString(),
     };
   }
 
   async system() {
     const settings = this.config.get();
-    const site = settings.site;
-    const siteDays = this.repo.siteDaily(400);
-    const cutoff = new Date(Date.now() - 7 * 864e5)
-      .toISOString()
-      .slice(0, 10);
-    const recentSiteDays = siteDays.filter(
-      (day) => day.day >= cutoff,
-    );
-    const summary =
-      siteActive(site) && !siteSales(site)
-        ? {
-            reg: recentSiteDays.reduce(
-              (total, day) => total + (day.reg ?? 0),
-              0,
-            ),
-            revenue: recentSiteDays.reduce(
-              (total, day) => total + (day.revenue ?? 0),
-              0,
-            ),
-          }
-        : null;
     return {
       health: await this.health(settings),
       episodes: this.repo
@@ -498,35 +356,12 @@ export class PublishLegacyService {
         .map((episode) => this.view(episode)),
       feed: this.feed(),
       actions: [],
-      siteOn: siteActive(site),
-      siteName: siteActive(site) ? String(site?.name ?? "") : "",
-      siteSalesOnly: siteActive(site) && siteSales(site),
-      siteError: this.repo.getMeta("siteError") ?? "",
       integrations: {
+        schedules: this.config.getSchedules(),
         feishu: {
           webhook: settings.feishuWebhook || "",
           login: settings.web?.login === "feishu",
           lastTest: this.metaJson("integrations.feishu.lastTest"),
-        },
-        site: {
-          enabled: siteActive(site),
-          salesOnly: siteActive(site) && siteSales(site),
-          shopName: String(site?.shopName ?? ""),
-          name: String(site?.name ?? ""),
-          base: String(site?.base ?? ""),
-          adminPath: String(site?.adminPath ?? "/admin"),
-          coursesApi: String(
-            site?.coursesApi ?? "/api/courses?admin=1",
-          ),
-          dashboardApi: String(
-            site?.dashboardApi ?? "/api/admin/dashboard",
-          ),
-          coursePath: String(
-            site?.coursePath ?? "/series/{seriesId}?courseId={id}",
-          ),
-          logo: String(site?.logo ?? ""),
-          lastTest: this.metaJson("integrations.site.lastTest"),
-          summary,
         },
       },
       bilibiliAccounts: (Array.isArray(
@@ -558,7 +393,7 @@ export class PublishLegacyService {
   }
 
   private async health(settings: PublishSettings) {
-    const platforms = this.platforms();
+    const optedIn = new Set((settings.batches ?? []).flat());
     const basePlatforms = [
       "bilibili",
       "douyin",
@@ -568,14 +403,38 @@ export class PublishLegacyService {
       "x",
       "instagram",
       "threads",
-      ...(platforms.includes("wechat") ? ["wechat"] : []),
+      ...(optedIn.has("kuaishou") ? ["kuaishou"] : []),
+      ...(optedIn.has("zhihu") ? ["zhihu"] : []),
+      ...(optedIn.has("wechat") ? ["wechat"] : []),
     ];
+    const plugin = pluginInfo(settings);
+    const builtin = workspacePluginInfo();
+    const resolvedRoot = this.config.resolveRoot(settings.rootPath);
+    if (
+      (settings.rootPath === "./data/videos" || settings.rootPath === "data/videos") &&
+      !fs.existsSync(resolvedRoot)
+    ) {
+      this.config.ensureRootDir();
+    }
     return {
       webOnly: false,
-      nas: Boolean(settings.rootPath && fs.existsSync(settings.rootPath)),
+      nas: Boolean(resolvedRoot && fs.existsSync(resolvedRoot)),
+      rootPath: settings.rootPath || "./data/videos",
+      resolvedRootPath: resolvedRoot,
+      plugin: {
+        installed: Boolean(plugin.source),
+        source: plugin.source,
+        dir: plugin.dir ?? null,
+        version: plugin.version ?? null,
+        storeUrl: STORE_URL,
+        builtinDir: builtin?.dir ?? null,
+        builtinVersion: builtin?.version ?? null,
+      },
+      driver: settings.driver || "direct",
       chrome: await this.chromeUp(settings.chromePort),
       metricsDay: this.repo.getMeta("metricsDay") ?? "",
       doctorDay: this.repo.getMeta("doctorDay") ?? "",
+      onboarding: settings.onboarding ?? null,
       platforms: basePlatforms.map((platform) => ({
         id: platform,
         name: NAMES[platform] ?? platform,
@@ -589,32 +448,8 @@ export class PublishLegacyService {
 
   async board() {
     const settings = this.config.get();
-    const site = settings.site;
-    const siteOn = siteActive(site);
-    const siteSalesOnly = siteOn && siteSales(site);
-    const days = this.repo.siteDaily(400);
-    const sales =
-      siteOn && siteSalesOnly
-        ? buildSalesSummary({
-            days: days.map((day) => ({
-              day: day.day,
-              orders: day.orders,
-              revenue: day.revenue,
-              refund: day.refund,
-            })),
-            orders: this.repo.siteOrders(100),
-            syncedAt: this.repo.getMeta("siteLiveSyncedAt"),
-            ordersSyncedAt: this.repo.getMeta("siteOrdersSyncedAt"),
-            error: this.repo.getMeta("siteError") ?? "",
-            ordersError: this.repo.getMeta("siteOrdersError") ?? "",
-          })
-        : null;
     return {
       name: settings.name,
-      siteOn,
-      siteSalesOnly,
-      siteName: siteOn ? String(site?.name ?? "") : "",
-      siteLogo: siteOn && Boolean(site?.logo),
       learn: settings.learnLinks === false ? "" : LEARN_URL,
       driver: settings.driver,
       episodes: this.repo
@@ -622,16 +457,6 @@ export class PublishLegacyService {
         .sort((a, b) => (b.episode ?? 0) - (a.episode ?? 0))
         .map((episode) => this.view(episode)),
       actions: [],
-      site: {
-        days,
-        channels: siteOn && !siteSalesOnly ? this.repo.siteChannels() : [],
-        campaigns:
-          siteOn && !siteSalesOnly ? this.repo.siteCampaigns() : [],
-        campaignsOn:
-          siteOn && !siteSalesOnly &&
-          this.repo.getMeta("siteCampaigns") === "on",
-        ...(sales ? { sales } : {}),
-      },
       metrics: this.repo.allMetrics(100000).map((metric) => ({
         day: metric.day,
         episode_id: metric.episodeId,
@@ -688,14 +513,22 @@ export class PublishLegacyService {
     });
   }
 
+  private chromeCache = new Map<number, { at: number; ok: boolean }>();
+
   private async chromeUp(port: number): Promise<boolean> {
+    const p = port || 9333;
+    const hit = this.chromeCache.get(p);
+    if (hit && Date.now() - hit.at < 3000) return hit.ok;
     try {
       const response = await fetch(
-        `http://127.0.0.1:${port || 9333}/json/version`,
-        { signal: AbortSignal.timeout(800) },
+        `http://127.0.0.1:${p}/json/version`,
+        { signal: AbortSignal.timeout(350) },
       );
-      return response.ok;
+      const ok = response.ok;
+      this.chromeCache.set(p, { at: Date.now(), ok });
+      return ok;
     } catch {
+      this.chromeCache.set(p, { at: Date.now(), ok: false });
       return false;
     }
   }
@@ -710,7 +543,7 @@ export class PublishLegacyService {
       logs: this.repo.recentLogs(id, 200),
       metrics: this.repo.metricsForEpisode(id, 2000),
       samples: this.repo.samplesForEpisode(id, 5000),
-      reviews: this.reviewsFor(episode, view.campaign),
+      reviews: this.reviewsFor(episode),
       snapshotAt: snapshot?.takenAt ?? null,
       files: this.files(episode),
     };
@@ -725,11 +558,39 @@ export class PublishLegacyService {
     const dir = this.dirOf(episode);
     const project = readProject(dir);
     const covers = asRecord(project?.covers);
-    const relative = String(covers[key] ?? covers["4x3"] ?? covers["3x4"] ?? "");
+    const firstCoverVal = Object.values(covers).find((v) => typeof v === "string" && v.trim());
+    const relative = String(
+      covers[key] ?? covers["4x3"] ?? covers["3x4"] ?? covers["16x9"] ?? firstCoverVal ?? "",
+    );
     if (!relative) return null;
     const root = path.resolve(dir);
-    const file = path.resolve(root, relative);
-    if (file !== root && !file.startsWith(root + path.sep)) return null;
+    let file = path.resolve(root, relative);
+    if (path.isAbsolute(relative)) {
+      // Only allow external absolute paths explicitly registered in .maitian-media-refs.json.
+      const refsFile = path.join(root, ".maitian-media-refs.json");
+      let allowed = false;
+      try {
+        if (fs.existsSync(refsFile)) {
+          const parsed = JSON.parse(fs.readFileSync(refsFile, "utf8")) as Record<
+            string,
+            { path?: string; mode?: string }
+          >;
+          const normalizedTarget = path.resolve(relative);
+          allowed = Object.values(parsed).some(
+            (entry) =>
+              entry?.mode === "reference" &&
+              typeof entry.path === "string" &&
+              path.resolve(entry.path) === normalizedTarget,
+          );
+        }
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) return null;
+      file = path.resolve(relative);
+    } else if (file !== root && !file.startsWith(root + path.sep)) {
+      return null;
+    }
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
     return {
       file,
@@ -742,7 +603,19 @@ export class PublishLegacyService {
     full = false,
   ): LegacyPublishEpisode {
     const dir = this.dirOf(episode);
-    const project = readProject(dir);
+    let project = readProject(dir);
+    if (!project) {
+      const snap = this.repo.getSnapshotRaw(episode.id);
+      if (snap?.json) {
+        try {
+          const parsed = JSON.parse(snap.json);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+            project = parsed as Record<string, unknown>;
+        } catch {
+          // Ignore invalid snapshot JSON.
+        }
+      }
+    }
     const platforms = asRecord(project?.platforms);
     const metrics = latestMetrics(this.repo.metricsForEpisode(episode.id, 1000));
     const tasks = this.repo.getTasks(episode.id);
@@ -798,7 +671,9 @@ export class PublishLegacyService {
             platform.desc ??
               platform.body ??
               platform.text ??
+              platform.caption ??
               platform.description ??
+              platform.digest ??
               "",
           ),
           tags: tags.map(String),
@@ -836,9 +711,6 @@ export class PublishLegacyService {
     const publishAt = publishedTimes.length
       ? new Date(Math.min(...publishedTimes)).toISOString()
       : "";
-    const campaign =
-      (JSON.stringify(platforms).match(/utm_campaign=([\w-]+)/) ?? [])[1] ??
-      "";
 
     return {
       id: episode.id,
@@ -856,14 +728,6 @@ export class PublishLegacyService {
       tasks: legacyTasks,
       views,
       inter,
-      campaign,
-      siteOn: siteActive(this.config.get().site),
-      siteSalesOnly:
-        siteActive(this.config.get().site) &&
-        siteSales(this.config.get().site),
-      siteName: siteActive(this.config.get().site)
-        ? String(this.config.get().site?.name ?? "")
-        : "",
       platforms: this.platforms(),
     };
   }
@@ -871,33 +735,29 @@ export class PublishLegacyService {
   private platforms(): string[] {
     const settings = this.config.get();
     const disabled = new Set(settings.disabled ?? []);
-    const hasWechat = (settings.batches ?? [])
-      .flat()
-      .includes("wechat");
-    const site = settings.site;
+    const optedIn = new Set((settings.batches ?? []).flat());
     return [
       "bilibili",
       "douyin",
       "xhs",
       "channels",
+      "kuaishou",
+      "zhihu",
       "wechat",
       "youtube",
       "x",
       "instagram",
       "threads",
-      "zsz",
     ].filter(
       (platform) =>
         !disabled.has(platform) &&
-        (platform !== "wechat" || hasWechat) &&
-        (platform !== "zsz" ||
-          (siteActive(site) && !siteSales(site))),
+        (!["kuaishou", "zhihu", "wechat"].includes(platform) ||
+          optedIn.has(platform)),
     );
   }
 
   private reviewsFor(
     episode: PublishEpisode,
-    campaign: string,
   ): LegacyPublishReview[] {
     if (
       !this.repo
@@ -911,7 +771,6 @@ export class PublishLegacyService {
       .filter((age) => now >= t0 + age * DAY || age === 1)
       .map((age) => {
         const review = this.reviewService.review(episode, age, {
-          campaign,
           nickOf: (target) => this.nickOf(target),
         });
         return {
@@ -939,7 +798,6 @@ export class PublishLegacyService {
               }
             : null,
           fans: review.fans.sum,
-          conv: review.conv,
         };
       });
   }
@@ -950,12 +808,6 @@ export class PublishLegacyService {
   }
 
   private platformName(platform: string): string {
-    if (platform === "zsz") {
-      const site = this.config.get().site;
-      return siteActive(site)
-        ? String(site?.name ?? NAMES.zsz ?? "知识站")
-        : (NAMES.zsz ?? "知识站");
-    }
     return NAMES[platform] ?? platform;
   }
 
@@ -976,7 +828,7 @@ export class PublishLegacyService {
 
   private dirOf(episode: PublishEpisode): string {
     if (path.isAbsolute(episode.dir)) return episode.dir;
-    const root = this.config.get().rootPath;
+    const root = this.config.resolveRoot();
     return root ? path.resolve(root, episode.dir) : path.resolve(episode.dir);
   }
 

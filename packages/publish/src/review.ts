@@ -10,11 +10,13 @@ const PLATFORMS = [
   "douyin",
   "xhs",
   "channels",
+  "kuaishou",
+  "zhihu",
+  "wechat",
   "youtube",
   "x",
   "instagram",
   "threads",
-  "zsz",
 ];
 
 const bj = (time: number) =>
@@ -28,25 +30,19 @@ const NAMES: Record<string, string> = {
   douyin: "抖音",
   xhs: "小红书",
   channels: "视频号",
+  kuaishou: "快手",
+  zhihu: "知乎",
   wechat: "公众号",
   youtube: "YouTube",
   x: "X",
   instagram: "Instagram",
   threads: "Threads",
-  zsz: "知识站",
 };
 
 const fmt = (value: number | null | undefined) =>
   value == null ? "–" : Math.round(value).toLocaleString("en-US");
 const pct = (a: number, b: number, digits = 1) =>
   b ? `${((a / b) * 100).toFixed(digits)}%` : "–";
-const money = (value: number | null | undefined) =>
-  value == null
-    ? "–"
-    : value.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
 const shortName = (name: string) =>
   name.split(/[·|]/)[0]?.trim() ?? name;
 
@@ -97,29 +93,20 @@ export interface PublishReviewResult {
       }
     | null;
   fans: { out: Record<string, number>; sum: number };
-  conv: { reg: number | null; vip: number | null; orders: number | null; revenue: number | null } | null;
-  site: { reg: number | null; vip: number | null; orders: number | null; revenue: number | null; refund: number | null } | null;
 }
 
 export class PublishReviewService {
   constructor(
     private readonly repo: PublishRepository,
-    private readonly config: PublishConfigService,
+    _config?: PublishConfigService,
   ) {}
 
   review(
     episode: PublishEpisode,
     ageDays: number,
-    options: { campaign?: string; nickOf: (episode: PublishEpisode) => string },
+    options: { nickOf: (episode: PublishEpisode) => string },
   ): PublishReviewResult {
-    const settings = this.config.get();
-    const site = settings.site;
-    const salesOnly = Boolean(
-      site?.salesOnly || site?.provider === "xiaoe",
-    );
-    const platforms = PLATFORMS.filter(
-      (platform) => platform !== "zsz" || !salesOnly,
-    );
+    const platforms = PLATFORMS;
     const t0 = pubAt(episode);
 
     const at = (episodeId: string, platform: string, time: number) => {
@@ -183,7 +170,6 @@ export class PublishReviewService {
 
     const fans = { out: {} as Record<string, number>, sum: 0 };
     for (const platform of platforms) {
-      if (platform === "zsz") continue;
       const from = this.repo.followerAt(platform, dayOf(t0));
       const to = this.repo.followerAt(platform, dayOf(current.t));
       if (from?.total != null && to?.total != null) {
@@ -192,15 +178,6 @@ export class PublishReviewService {
         fans.sum += gain;
       }
     }
-
-    const campaign = options.campaign ?? this.campaignOf(episode);
-    const conv =
-      site && !salesOnly && campaign
-        ? this.repo.siteCampaign(campaign)
-        : null;
-    const siteSum = site
-      ? this.repo.siteSum(dayOf(t0), dayOf(current.t), false)
-      : null;
 
     return {
       ep: {
@@ -219,8 +196,6 @@ export class PublishReviewService {
           }
         : null,
       fans,
-      conv,
-      site: siteSum,
     };
   }
 
@@ -253,21 +228,13 @@ export class PublishReviewService {
     };
   }
 
-  private campaignOf(episode: PublishEpisode): string {
-    const project = this.repo.getSnapshot(episode.id)?.project ?? {};
-    const match = JSON.stringify(project.platforms ?? {}).match(
-      /utm_campaign=([\w-]+)/,
-    );
-    return match?.[1] ?? "";
-  }
-
-  private nickOf(episode: PublishEpisode): string {
+  nickOf(episode: PublishEpisode): string {
     const project = this.repo.getSnapshot(episode.id)?.project;
     return String(project?.nick ?? shortName(episode.name));
   }
 
   reviewText(result: PublishReviewResult): string {
-    const { ep, ageDays, cur, prev, fans, conv, site } = result;
+    const { ep, ageDays, cur, prev, fans } = result;
     const lines = [
       `📈 第 ${ep.episode ?? "?"} 期发布 ${ageDays} 天复盘｜${ep.nick}`,
     ];
@@ -304,7 +271,7 @@ export class PublishReviewService {
           cur.views,
           0,
         )}）${
-          p === "zsz" || !inter(m)
+          !inter(m)
             ? ""
             : `｜互动率 ${pct(inter(m), m.views)}`
         }${compare}`,
@@ -342,46 +309,11 @@ export class PublishReviewService {
           )
           .join("、")}）`,
       );
-    const settings = this.config.get();
-    const salesOnly = Boolean(
-      settings.site?.salesOnly ||
-        settings.site?.provider === "xiaoe",
-    );
-    const siteName = String(settings.site?.name ?? "知识站");
-    if (salesOnly && site && site.orders != null)
-      lines.push(
-        `${siteName}同期：订单 ${fmt(site.orders)}｜支付 ¥${money(
-          site.revenue,
-        )}｜退款 ¥${money(site.refund)}`,
-      );
-    else if (!salesOnly && conv)
-      lines.push(
-        `转化（按期归因）：注册 ${fmt(conv.reg)}｜会员 ${fmt(
-          conv.vip,
-        )}｜订单 ${fmt(conv.orders)}｜收入 ¥${fmt(conv.revenue)}`,
-      );
-    else if (
-      !salesOnly &&
-      site &&
-      site.reg != null
-    )
-      lines.push(
-        `${siteName}同期：新注册 ${fmt(site.reg)}｜新会员 ${fmt(
-          site.vip,
-        )}｜收入 ¥${fmt(site.revenue)}（站点还没按期记录来源，这是同期总数）`,
-      );
     return lines.join("\n");
   }
 
   weekly(now = Date.now()): { key: string; text: string } {
-    const settings = this.config.get();
-    const salesOnly = Boolean(
-      settings.site?.salesOnly ||
-        settings.site?.provider === "xiaoe",
-    );
-    const platforms = PLATFORMS.filter(
-      (platform) => platform !== "zsz" || !salesOnly,
-    );
+    const platforms = PLATFORMS;
     const date = new Date(now + 8 * 3600e3);
     const weekday = (date.getUTCDay() + 6) % 7;
     const thisMonday =
@@ -434,7 +366,6 @@ export class PublishReviewService {
       const out: Record<string, number> = {};
       let sum = 0;
       for (const platform of platforms) {
-        if (platform === "zsz") continue;
         const fromFollower = this.repo.followerAt(
           platform,
           dayOf(start),
@@ -465,16 +396,6 @@ export class PublishReviewService {
       .sort((a, b) => pubAt(a) - pubAt(b));
     const fans = fansGain(from, to);
     const fansPrevious = fansGain(previousFrom, previousTo);
-    const site = settings.site
-      ? this.repo.siteSum(dayOf(from), dayOf(to), salesOnly)
-      : null;
-    const sitePrevious = settings.site
-      ? this.repo.siteSum(
-          dayOf(previousFrom),
-          dayOf(previousTo),
-          salesOnly,
-        )
-      : null;
     const versus = (value: number, base: number | null | undefined) =>
       base
         ? `（上周 ${fmt(base)}，${
@@ -512,20 +433,6 @@ export class PublishReviewService {
         fans.sum,
       )}${versus(fans.sum, fansPrevious.sum)}`,
     );
-    const siteName = String(settings.site?.name ?? "知识站");
-    if (salesOnly && site && site.orders != null)
-      lines.push(
-        `${siteName}：订单 ${fmt(site.orders)}｜支付 ¥${money(
-          site.revenue,
-        )}｜退款 ¥${money(site.refund)}`,
-      );
-    else if (!salesOnly && site && site.reg != null)
-      lines.push(
-        `${siteName}：新注册 ${fmt(site.reg)}${versus(
-          site.reg,
-          sitePrevious?.reg,
-        )}｜新会员 ${fmt(site.vip)}｜收入 ¥${fmt(site.revenue)}`,
-      );
     lines.push("");
     for (const [platform, views] of Object.entries(
       current.per,
