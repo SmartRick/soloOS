@@ -52,6 +52,51 @@ function keywordHits(text: string, keywords: string[]): string[] {
   );
 }
 
+interface DiscoveryMeta {
+  source: "search" | "trending" | "pgy";
+  query?: string;
+  personaIds: string[];
+}
+
+function readDiscoveryMeta(raw: unknown): DiscoveryMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const meta = (raw as Record<string, unknown>)._maitianDiscovery;
+  if (!meta || typeof meta !== "object") return null;
+  const rec = meta as Record<string, unknown>;
+  const source = rec.source;
+  if (source !== "search" && source !== "trending" && source !== "pgy")
+    return null;
+  const personaIds = Array.isArray(rec.personaIds)
+    ? rec.personaIds.filter((v): v is string => typeof v === "string")
+    : [];
+  return {
+    source,
+    query: typeof rec.query === "string" ? rec.query : undefined,
+    personaIds,
+  };
+}
+
+function withDiscoveryMeta(
+  item: unknown,
+  existingRaw: unknown,
+  next: { source: "search" | "trending" | "pgy"; query?: string; personaId: string },
+): Record<string, unknown> {
+  const prev = readDiscoveryMeta(existingRaw);
+  const personaIds = [...new Set([...(prev?.personaIds ?? []), next.personaId])];
+  const base =
+    item && typeof item === "object" && !Array.isArray(item)
+      ? (item as Record<string, unknown>)
+      : { item };
+  return {
+    ...base,
+    _maitianDiscovery: {
+      source: next.source,
+      query: next.query ?? prev?.query,
+      personaIds,
+    } satisfies DiscoveryMeta,
+  };
+}
+
 export class DiscoveryService {
   constructor(
     private readonly personas: PersonaRepository,
@@ -65,73 +110,108 @@ export class DiscoveryService {
   async collect(
     personaId: string,
     platforms: Platform[] = ["douyin", "xiaohongshu"],
+    options: { force?: boolean } = {},
   ): Promise<DiscoverResult> {
     const persona = this.personas.get(personaId);
     if (!persona) throw new Error(`persona not found: ${personaId}`);
     let collected = 0;
     const sources: string[] = [];
-    const primaryKeyword = persona.keywords.find(
-      (keyword) => keyword.kind !== "exclude",
-    )?.keyword;
+    const callOpts = (maxPrice: string) =>
+      options.force ? { maxPrice, cacheTtlMs: 0 } : { maxPrice };
+    const positiveKeywords = persona.keywords
+      .filter((keyword) => keyword.kind !== "exclude" && keyword.keyword.trim())
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "search" ? -1 : 1;
+        return (b.weight ?? 1) - (a.weight ?? 1);
+      })
+      .map((keyword) => keyword.keyword.trim())
+      .filter((value, index, list) => list.indexOf(value) === index)
+      .slice(0, 2);
+
+    const saveDiscovered = (
+      platform: Platform,
+      item: DataXPost,
+      source: "search" | "trending" | "pgy",
+      query?: string,
+    ) => {
+      const post = normalizePost(platform, item, "benchmark");
+      if (!post.postId) return;
+      const existing = this.posts.get(platform, post.postId);
+      const existingRaw = existing ? this.posts.raw(platform, post.postId) : null;
+      // 保留已有对标作者的真实 authorId，避免覆盖破坏 posts <-> benchmark_accounts 关联
+      if (
+        existing?.authorId &&
+        !existing.authorId.startsWith("search:") &&
+        !existing.authorId.startsWith("trending:") &&
+        !existing.authorId.startsWith("pgy:")
+      ) {
+        post.authorId = existing.authorId;
+      } else if (!post.authorId) {
+        const rawAuthorId = (item.author as { id?: string } | undefined)?.id;
+        post.authorId = rawAuthorId
+          ? String(rawAuthorId)
+          : `${source}:${post.authorName || "unknown"}`;
+      }
+      if (existing?.coverUrl.startsWith("/api/archive/media/")) {
+        post.coverUrl = existing.coverUrl;
+      }
+      this.posts.upsert(
+        post,
+        withDiscoveryMeta(item, existingRaw, { source, query, personaId }),
+      );
+      this.posts.addMetrics(platform, post.postId, post.metrics);
+      collected += 1;
+    };
 
     if (platforms.includes("douyin")) {
-      const result = primaryKeyword
-        ? await this.datax.call<DataXPost>(
+      if (positiveKeywords.length) {
+        for (const query of positiveKeywords) {
+          const result = await this.datax.call<DataXPost>(
             "douyin.videos.search",
             {
-              query: primaryKeyword,
+              query,
               sort: "popular",
               published_within: "week",
               view: "standard",
             },
-            { maxPrice: "0.05", cacheTtlMs: 0 },
-          )
-        : await this.datax.call<DataXPost>(
-            "douyin.videos.trending",
-            { board: "low_fan", view: "standard" },
-            { maxPrice: "0.01", cacheTtlMs: 0 },
+            callOpts("0.05"),
           );
-      const items = result.data?.items ?? [];
-      for (const item of items) {
-        const post = normalizePost("douyin", item, "benchmark");
-        const realAuthor = post.authorId;
-        post.authorId = primaryKeyword
-          ? `search:${realAuthor || post.authorName || "unknown"}`
-          : `trending:${post.authorName || "unknown"}`;
-        this.posts.upsert(post, item);
-        this.posts.addMetrics("douyin", post.postId, post.metrics);
-        collected += 1;
+          for (const item of result.data?.items ?? []) {
+            saveDiscovered("douyin", item, "search", query);
+          }
+          sources.push(`抖音搜索：${query}`);
+        }
+      } else {
+        const result = await this.datax.call<DataXPost>(
+          "douyin.videos.trending",
+          { board: "low_fan", view: "standard" },
+          callOpts("0.01"),
+        );
+        for (const item of result.data?.items ?? []) {
+          saveDiscovered("douyin", item, "trending");
+        }
+        sources.push("抖音低粉爆款榜");
       }
-      sources.push(
-        primaryKeyword ? `抖音搜索：${primaryKeyword}` : "抖音低粉爆款榜",
-      );
     }
 
     if (platforms.includes("xiaohongshu")) {
-      const result = await this.datax.call<DataXPost>(
-        "xiaohongshu.pgy.notes.trending",
-        {
-          board: "hot",
-          window: "7d",
-          view: "standard",
-          ...(primaryKeyword ? { query: primaryKeyword } : {}),
-        },
-        { maxPrice: "0.05", cacheTtlMs: 0 },
-      );
-      const items = result.data?.items ?? [];
-      for (const item of items) {
-        const post = normalizePost("xiaohongshu", item, "benchmark");
-        const realAuthor = (item.author as { id?: string } | undefined)?.id;
-        post.authorId = realAuthor
-          ? `pgy:${realAuthor}`
-          : `pgy:${post.authorName || "unknown"}`;
-        this.posts.upsert(post, item);
-        this.posts.addMetrics("xiaohongshu", post.postId, post.metrics);
-        collected += 1;
+      const queries = positiveKeywords.length ? positiveKeywords : [undefined];
+      for (const query of queries) {
+        const result = await this.datax.call<DataXPost>(
+          "xiaohongshu.pgy.notes.trending",
+          {
+            board: "hot",
+            window: "7d",
+            view: "standard",
+            ...(query ? { query } : {}),
+          },
+          callOpts("0.05"),
+        );
+        for (const item of result.data?.items ?? []) {
+          saveDiscovered("xiaohongshu", item, "pgy", query);
+        }
+        sources.push(query ? `小红书热门：${query}` : "小红书蒲公英热门");
       }
-      sources.push(
-        primaryKeyword ? `小红书热门：${primaryKeyword}` : "小红书蒲公英热门",
-      );
     }
 
     const recommendations = await this.recommend(personaId);
@@ -158,31 +238,60 @@ export class DiscoveryService {
     const benchmarkAuthors = new Set(
       this.benchmarks
         .list(personaId)
+        .filter((item) => item.active !== false)
         .map((item) => `${item.platform}:${item.authorId}`),
     );
+    const ignored = this.recommendations.ignoredKeys(personaId);
     const excluded = persona.keywords
       .filter((keyword) => keyword.kind === "exclude")
       .map((keyword) => keyword.keyword);
     const candidates = this.posts
       .recent(400)
+      .filter((post) => !ignored.has(`${post.platform}:${post.postId}`))
       .filter(
         (post) =>
           keywordHits(`${post.title}\n${post.text}`, excluded).length === 0,
       )
-      .filter(
-        (post) =>
-          benchmarkAuthors.has(`${post.platform}:${post.authorId}`) ||
+      .filter((post) => {
+        if (benchmarkAuthors.has(`${post.platform}:${post.authorId}`))
+          return true;
+        const meta = readDiscoveryMeta(
+          this.posts.raw(post.platform, post.postId),
+        );
+        if (meta) return meta.personaIds.includes(personaId);
+        // 兼容历史未写入 _maitianDiscovery 的旧发现行
+        return (
           post.authorId.startsWith("trending:") ||
           post.authorId.startsWith("search:") ||
-          post.authorId.startsWith("pgy:"),
-      )
+          post.authorId.startsWith("pgy:")
+        );
+      })
       .slice(0, 120);
 
-    const scored = candidates
+    const ranked = candidates
       .map((post) => this.scorePost(persona, post))
       .filter((item) => item.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 15);
+      .sort((a, b) => b.score - a.score);
+
+    // 同作者多样性限制（单作者最多 4 条；不足 15 条时再由剩余候补填满）
+    const scored: typeof ranked = [];
+    const overflow: typeof ranked = [];
+    const byAuthor = new Map<string, number>();
+    for (const item of ranked) {
+      const key = `${item.post.platform}:${item.post.authorId}`;
+      const count = byAuthor.get(key) ?? 0;
+      if (count < 4) {
+        byAuthor.set(key, count + 1);
+        scored.push(item);
+      } else {
+        overflow.push(item);
+      }
+      if (scored.length >= 15) break;
+    }
+    for (const item of overflow) {
+      if (scored.length >= 15) break;
+      scored.push(item);
+    }
 
     this.recommendations.replaceForDay(
       personaId,
@@ -207,6 +316,16 @@ export class DiscoveryService {
     post: Post,
   ): { post: Post; score: number; reasons: RecommendationReason[] } {
     const raw = this.posts.raw(post.platform, post.postId);
+    const meta = readDiscoveryMeta(raw);
+    const sourceKind =
+      meta?.source ??
+      (post.authorId.startsWith("trending:")
+        ? "trending"
+        : post.authorId.startsWith("search:")
+          ? "search"
+          : post.authorId.startsWith("pgy:")
+            ? "pgy"
+            : null);
     const followers =
       rawFollowers(raw) ??
       this.authors.get(post.platform, post.authorId)?.followers ??
@@ -234,12 +353,22 @@ export class DiscoveryService {
           ? eng / followers
           : 0;
 
-    const keywords = persona.keywords
-      .filter((keyword) => keyword.kind !== "exclude")
-      .map((keyword) => keyword.keyword);
-    const hits = keywordHits(`${post.title}\n${post.text}`, keywords);
-    const topicFit = keywords.length
-      ? clamp01(hits.length / Math.max(2, keywords.length * 0.35))
+    const positiveKw = persona.keywords.filter(
+      (keyword) => keyword.kind !== "exclude",
+    );
+    const keywords = positiveKw.map((keyword) => keyword.keyword);
+    const hay = `${post.title}\n${post.text}`;
+    const hits = keywordHits(hay, keywords);
+    const hitSet = new Set(hits);
+    const totalWeight = positiveKw.reduce(
+      (sum, kw) => sum + Math.max(0.1, kw.weight ?? 1),
+      0,
+    );
+    const hitWeight = positiveKw
+      .filter((kw) => hitSet.has(kw.keyword))
+      .reduce((sum, kw) => sum + Math.max(0.1, kw.weight ?? 1), 0);
+    const topicFit = positiveKw.length
+      ? clamp01(hitWeight / Math.max(1.5, totalWeight * 0.35))
       : 0.4;
 
     const targetMin = persona.targetFollowersMin ?? 0;
@@ -263,11 +392,12 @@ export class DiscoveryService {
     );
     const engagementScore = clamp01(engagementRate / 0.08);
     const freshness = Math.exp(-age / 7);
-    const sourceBoost = post.authorId.startsWith("trending:")
-      ? 1
-      : post.authorId.startsWith("search:") || post.authorId.startsWith("pgy:")
-        ? 0.75
-        : 0.4;
+    const sourceBoost =
+      sourceKind === "trending"
+        ? 1
+        : sourceKind === "search" || sourceKind === "pgy"
+          ? 0.75
+          : 0.4;
 
     const score =
       100 *
@@ -279,7 +409,7 @@ export class DiscoveryService {
         0.05 * sourceBoost);
 
     const reasons: RecommendationReason[] = [];
-    if (post.authorId.startsWith("trending:")) {
+    if (sourceKind === "trending") {
       reasons.push({
         code: "low_fan_breakout_board",
         label: "来自抖音低粉爆款榜：小体量账号的高播放内容",
@@ -292,10 +422,10 @@ export class DiscoveryService {
         },
       });
     }
-    if (post.authorId.startsWith("search:")) {
-      const keyword = persona.keywords.find(
-        (item) => item.kind !== "exclude",
-      )?.keyword;
+    if (sourceKind === "search") {
+      const keyword =
+        meta?.query ??
+        persona.keywords.find((item) => item.kind !== "exclude")?.keyword;
       reasons.push({
         code: "keyword_search",
         label: keyword
@@ -310,7 +440,7 @@ export class DiscoveryService {
         },
       });
     }
-    if (post.authorId.startsWith("pgy:")) {
+    if (sourceKind === "pgy") {
       reasons.push({
         code: "pgy_trending",
         label: "来自小红书蒲公英热门内容广场",

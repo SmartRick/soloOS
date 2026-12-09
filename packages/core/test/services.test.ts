@@ -221,3 +221,241 @@ describe("content analysis", () => {
     db.close();
   });
 });
+
+describe("discovery isolation, benchmark billing, and unified review", () => {
+  it("avoids double profile billing on benchmark add with sync=true", async () => {
+    const db = openDatabase(":memory:");
+    const called: string[] = [];
+    const fake = {
+      call: async (capability: string) => {
+        called.push(capability);
+        if (capability === "douyin.users.get") {
+          return {
+            code: "ok",
+            request_id: "r1",
+            data: {
+              item: {
+                id: "u-1",
+                name: "对标作者",
+                username: "bench",
+                url: "https://www.douyin.com/user/u-1",
+                bio: "bio",
+                metrics: { followers: 5000, posts: 10 },
+              },
+            },
+            meta: {},
+          };
+        }
+        if (capability === "douyin.users.videos.list") {
+          return {
+            code: "ok",
+            request_id: "r2",
+            data: { items: [] },
+            meta: {},
+          };
+        }
+        throw new Error(`unexpected capability: ${capability}`);
+      },
+    } as unknown as DataXClient;
+
+    const services = createCoreServices(db, fake);
+    const persona = services.personas.create({
+      name: "账单测试",
+      vertical: "AI",
+      positioning: "",
+      audience: "",
+      goal: "",
+      motivation: "",
+      tone: "",
+      taboos: [],
+      formats: [],
+      cadence: "",
+      keywords: [],
+    });
+
+    const added = await services.benchmarks.add(persona.id, {
+      platform: "douyin",
+      id: "u-1",
+      name: "",
+      tags: [],
+      note: "",
+      sync: true,
+    });
+    expect(added.synced).toBe(true);
+    expect(called.filter((c) => c === "douyin.users.get")).toHaveLength(1);
+    expect(called).toEqual(["douyin.users.get", "douyin.users.videos.list"]);
+    db.close();
+  });
+
+  it("isolates discovery posts per persona, preserves real authorId, and skips ignored items", async () => {
+    const db = openDatabase(":memory:");
+    const fake = {
+      call: async (capability: string) => {
+        if (capability === "douyin.videos.search") {
+          return {
+            code: "ok",
+            request_id: "s1",
+            data: {
+              items: [
+                {
+                  id: "shared-post",
+                  url: "https://www.douyin.com/video/shared-post",
+                  type: "video",
+                  title: "黄金三章实战",
+                  text: "黄金三章实战",
+                  published_at: new Date().toISOString(),
+                  author: { id: "", name: "原作者", username: "orig" },
+                  metrics: { likes: 500, comments: 40, favorites: 120, shares: 30 },
+                },
+                {
+                  id: "p1-only-post",
+                  url: "https://www.douyin.com/video/p1-only-post",
+                  type: "video",
+                  title: "黄金三章技巧二",
+                  text: "黄金三章技巧二",
+                  published_at: new Date().toISOString(),
+                  author: { id: "author-2", name: "作者二", username: "a2" },
+                  metrics: { likes: 300, comments: 20, favorites: 60, shares: 10 },
+                },
+              ],
+            },
+            meta: {},
+          };
+        }
+        return { code: "ok", request_id: "t1", data: { items: [] }, meta: {} };
+      },
+    } as unknown as DataXClient;
+
+    const services = createCoreServices(db, fake);
+    const p1 = services.personas.create({
+      name: "画像一",
+      vertical: "写作",
+      positioning: "",
+      audience: "",
+      goal: "",
+      motivation: "",
+      tone: "",
+      taboos: [],
+      formats: [],
+      cadence: "",
+      keywords: [{ keyword: "黄金三章", kind: "search", weight: 3 }],
+    });
+    const p2 = services.personas.create({
+      name: "画像二",
+      vertical: "烘焙",
+      positioning: "",
+      audience: "",
+      goal: "",
+      motivation: "",
+      tone: "",
+      taboos: [],
+      formats: [],
+      cadence: "",
+      keywords: [{ keyword: "法棍", kind: "include", weight: 1 }],
+    });
+
+    // Existing benchmark post should retain its real authorId & ownerType
+    services.posts.upsert(
+      {
+        platform: "douyin",
+        postId: "shared-post",
+        ownerType: "benchmark",
+        authorId: "real-author",
+        authorName: "原作者",
+        title: "黄金三章实战",
+        text: "黄金三章实战",
+        url: "https://www.douyin.com/video/shared-post",
+        type: "video",
+        publishedAt: new Date().toISOString(),
+        duration: 60,
+        coverUrl: "",
+        hashtags: [],
+        metrics: { views: null, likes: 500, comments: 40, favorites: 120, shares: 30 },
+      },
+      {},
+    );
+
+    await services.discovery.collect(p1.id, ["douyin"]);
+    const stored = services.posts.get("douyin", "shared-post");
+    expect(stored?.authorId).toBe("real-author");
+    expect(stored?.ownerType).toBe("benchmark");
+
+    const rec1 = await services.discovery.recommend(p1.id);
+    expect(rec1.map((r) => r.postId)).toContain("p1-only-post");
+
+    // Persona 2 must not receive Persona 1's discovery posts
+    const rec2 = await services.discovery.recommend(p2.id);
+    expect(rec2.map((r) => r.postId)).not.toContain("p1-only-post");
+
+    // Marking a recommendation ignored removes it from future recommend() runs
+    const storedRecs = services.recommendations.list(p1.id);
+    const target = storedRecs.find((r) => r.postId === "p1-only-post")!;
+    services.recommendations.setStatus(target.id, "ignored");
+    const rec1After = await services.discovery.recommend(p1.id);
+    expect(rec1After.map((r) => r.postId)).not.toContain("p1-only-post");
+    db.close();
+  });
+
+  it("includes publish metrics and insights in daily review snapshot", async () => {
+    const db = openDatabase(":memory:");
+    const services = createCoreServices(db, fakeDatax);
+    const persona = services.personas.create({
+      name: "复盘测试",
+      vertical: "效率",
+      positioning: "",
+      audience: "",
+      goal: "",
+      motivation: "",
+      tone: "",
+      taboos: [],
+      formats: [],
+      cadence: "",
+      keywords: [],
+    });
+    const lib = services.library.create({
+      personaId: persona.id,
+      kind: "topic",
+      status: "used",
+      title: "联动期数",
+      angle: "",
+      body: "",
+      notes: "",
+      tags: [],
+    });
+    services.publishRepo.upsertEpisode({
+      id: "ep-rev-1",
+      episode: 1,
+      name: "联动期数",
+      dir: "",
+      libraryItemId: lib.id,
+    });
+    services.library.update(lib.id, { episodeId: "ep-rev-1" });
+    services.publishRepo.setTask("ep-rev-1", "bilibili", "published", "");
+    services.publishRepo.setTask("ep-rev-1", "xhs", "awaiting_user", "");
+    services.publishRepo.saveMetric("2026-12-06", "ep-rev-1", "bilibili", {
+      views: 12000,
+      likes: 600,
+    });
+    services.publishRepo.saveFollowers("bilibili", { total: 8500 });
+
+    const snap = await services.review.daily(persona.id, { day: "2026-12-06" });
+    const metrics = snap.metrics as {
+      publish?: {
+        episodes: number;
+        linkedEpisodes: number;
+        publishedTasks: number;
+        awaitingTasks: number;
+        totalViews: number;
+        totalFollowers: number;
+      };
+    };
+    expect(metrics.publish?.episodes).toBe(1);
+    expect(metrics.publish?.linkedEpisodes).toBe(1);
+    expect(metrics.publish?.publishedTasks).toBe(1);
+    expect(metrics.publish?.awaitingTasks).toBe(1);
+    expect(metrics.publish?.totalViews).toBe(12000);
+    expect(metrics.publish?.totalFollowers).toBe(8500);
+    expect(snap.summary).toContain("发布");
+    db.close();
+  });
+});

@@ -56,7 +56,6 @@ export class BenchmarkService {
     const params: Record<string, unknown> = input.id ? { id: input.id } : { url: input.url };
     const envelope = await this.datax.call<DataXAccount>(profileCapability(platform), params, {
       maxPrice: "0.05",
-      cacheTtlMs: 0,
     });
     const account = envelope.data?.item;
     if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
@@ -83,7 +82,7 @@ export class BenchmarkService {
     if (!input.sync) return { benchmark, synced: false };
 
     try {
-      const result = await this.sync(benchmark.id);
+      const result = await this.sync(benchmark.id, { preloadedAuthor: author });
       return { benchmark: result.benchmark, synced: true };
     } catch (error) {
       return {
@@ -94,30 +93,39 @@ export class BenchmarkService {
     }
   }
 
-  async sync(id: number): Promise<BenchmarkSyncResult> {
+  async sync(
+    id: number,
+    options: {
+      preloadedAuthor?: ReturnType<typeof normalizeAuthor>;
+      force?: boolean;
+    } = {},
+  ): Promise<BenchmarkSyncResult> {
     const benchmark = this.benchmarks.get(id);
     if (!benchmark) throw new Error(`benchmark not found: ${id}`);
     const platform = benchmark.platform;
 
-    const profileEnvelope = await this.datax.call<DataXAccount>(
-      profileCapability(platform),
-      { id: benchmark.authorId },
-      { maxPrice: "0.05", cacheTtlMs: 0 },
-    );
-    const account = profileEnvelope.data?.item;
-    if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
-    const normalizedAuthor = normalizeAuthor(platform, account);
-    const avatarUrl =
-      (await this.images?.persistAuthorAvatar(normalizedAuthor)) ??
-      normalizedAuthor.avatarUrl;
-    const author = { ...normalizedAuthor, avatarUrl };
-    this.authors.upsert(author, account);
-    this.authors.recordSnapshot(author);
+    let author = options.preloadedAuthor;
+    if (!author) {
+      const profileEnvelope = await this.datax.call<DataXAccount>(
+        profileCapability(platform),
+        { id: benchmark.authorId },
+        options.force ? { maxPrice: "0.05", cacheTtlMs: 0 } : { maxPrice: "0.05" },
+      );
+      const account = profileEnvelope.data?.item;
+      if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
+      const normalizedAuthor = normalizeAuthor(platform, account);
+      const avatarUrl =
+        (await this.images?.persistAuthorAvatar(normalizedAuthor)) ??
+        normalizedAuthor.avatarUrl;
+      author = { ...normalizedAuthor, avatarUrl };
+      this.authors.upsert(author, account);
+      this.authors.recordSnapshot(author);
+    }
 
     const postsEnvelope = await this.datax.call<DataXPost>(
       postsCapability(platform),
       { id: benchmark.authorId, view: "standard" },
-      { maxPrice: "0.05", cacheTtlMs: 0 },
+      options.force ? { maxPrice: "0.05", cacheTtlMs: 0 } : { maxPrice: "0.05" },
     );
     const items = postsEnvelope.data?.items ?? [];
     const saved: Array<Omit<Post, "firstSeenAt" | "lastSeenAt">> = [];

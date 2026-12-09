@@ -42,6 +42,10 @@ export class PersonaService {
     this.personas.archive(id);
   }
 
+  restore(id: string): Persona | null {
+    return this.personas.restore(id);
+  }
+
   context(id: string): PersonaContext | null {
     const persona = this.personas.get(id);
     if (!persona) return null;

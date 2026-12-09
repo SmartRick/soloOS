@@ -3,7 +3,7 @@ import type { DataXArchiveRepository, DataXCallRow, MediaAssetRow } from "@maiti
 export class ArchiveService {
   constructor(private readonly archive: DataXArchiveRepository) {}
 
-  calls(options: { capability?: string; query?: string; limit?: number; offset?: number }): DataXCallRow[] {
+  calls(options: { capability?: string; status?: string; query?: string; limit?: number; offset?: number }): DataXCallRow[] {
     return this.archive.listCalls(options);
   }
 
@@ -11,12 +11,24 @@ export class ArchiveService {
     return this.archive.getCall(id);
   }
 
-  media(options: { platform?: string; postId?: string; limit?: number }): MediaAssetRow[] {
+  deleteCall(id: number): DataXCallRow | null {
+    return this.archive.deleteCall(id);
+  }
+
+  purgeCallsBefore(cutoffIso: string): DataXCallRow[] {
+    return this.archive.purgeCallsBefore(cutoffIso);
+  }
+
+  media(options: { platform?: string; postId?: string; limit?: number; offset?: number }): MediaAssetRow[] {
     return this.archive.listMedia(options);
   }
 
   getMedia(id: number): MediaAssetRow | null {
     return this.archive.getMedia(id);
+  }
+
+  deleteMedia(id: number): MediaAssetRow | null {
+    return this.archive.deleteMedia(id);
   }
 
   spend(day?: string) {

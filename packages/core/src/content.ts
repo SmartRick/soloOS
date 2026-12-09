@@ -102,7 +102,7 @@ export class ContentService {
     const envelope = await this.datax.call<DataXAccount>(
       profileCapability(platform),
       value,
-      { maxPrice: "0.05", cacheTtlMs: 0 },
+      { maxPrice: "0.05" },
     );
     const account = envelope.data?.item;
     if (!account?.id) throw new Error("DataXAPI 没有返回账号资料");
@@ -113,7 +113,7 @@ export class ContentService {
     const envelope = await this.datax.call<DataXPost>(
       postDetailCapability(platform),
       { url },
-      { maxPrice: "0.05", cacheTtlMs: 0 },
+      { maxPrice: "0.05" },
     );
     const item = envelope.data?.item;
     if (!item?.id) throw new Error("DataXAPI 没有返回作品内容");
@@ -361,7 +361,7 @@ export class ContentService {
       const envelope = await this.datax.call<DataXMedia>(
         capability,
         { id: post.postId },
-        { maxPrice: "0.05", cacheTtlMs: 0 },
+        { maxPrice: "0.05" },
       );
       const files = envelope.data?.item?.files ?? [];
       const cover = files.find(
@@ -370,8 +370,7 @@ export class ContentService {
           /\.(jpe?g|png|webp)(\?|$)/i.test(file.url),
       );
       if (!cover?.url) return post;
-      const { firstSeenAt: _first, lastSeenAt: _last, ...rest } = post;
-      this.posts.upsert({ ...rest, coverUrl: cover.url }, { cover: cover.url });
+      this.posts.setCover(platform, post.postId, cover.url);
       return this.posts.get(platform, post.postId) ?? { ...post, coverUrl: cover.url };
     } catch (error) {
       warnings.push(

@@ -13,6 +13,7 @@ import {
   OwnAccountRepository,
   PersonaRepository,
   PostRepository,
+  PublishRepository,
   RecommendationRepository,
   ReviewRepository,
   ScheduleRepository,
@@ -63,6 +64,7 @@ export interface CoreServices {
   jobs: JobRepository;
   cancelJob?: (id: string) => void;
   posts: PostRepository;
+  publishRepo: PublishRepository;
   agentRuns: AgentRunRepository;
   repositories: {
     personas: PersonaRepository;
@@ -112,6 +114,7 @@ export function createCoreServices(
   const scheduleRepo = new ScheduleRepository(db);
   const reviewRepo = new ReviewRepository(db);
   const analysisRepo = new ContentAnalysisRepository(db);
+  const publishRepo = new PublishRepository(db);
   const attachments = options.dataDir
     ? new AttachmentService(
         chatAttachmentRepo,
@@ -161,6 +164,8 @@ export function createCoreServices(
       recommendationRepo,
       libraryRepo,
       reviewRepo,
+      publishRepo,
+      insightRepo,
     ),
     reviews: reviewRepo,
     analysis: new AnalysisService(datax, analysisRepo),
@@ -174,6 +179,7 @@ export function createCoreServices(
     insights: insightRepo,
     jobs: jobRepo,
     posts: postRepo,
+    publishRepo,
     agentRuns: agentRunRepo,
     repositories: {
       personas: personaRepo,
