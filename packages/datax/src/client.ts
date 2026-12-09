@@ -44,13 +44,13 @@ class SerialRateLimiter {
 }
 
 export class DataXClient {
-  private readonly baseUrl: string;
-  private readonly apiKey: string;
-  private readonly dailyBudgetUsd: number;
-  private readonly timeoutMs: number;
+  private baseUrl: string;
+  private apiKey: string;
+  private dailyBudgetUsd: number;
+  private timeoutMs: number;
   private readonly source: string;
   private readonly fetchImpl: typeof fetch;
-  private readonly limiter: SerialRateLimiter;
+  private limiter: SerialRateLimiter;
   private readonly archiveFile: JsonArchive;
 
   constructor(private readonly config: DataXClientConfig) {
@@ -62,6 +62,28 @@ export class DataXClient {
     this.fetchImpl = config.fetchImpl ?? fetch;
     this.limiter = new SerialRateLimiter(config.minIntervalMs ?? 250);
     this.archiveFile = new JsonArchive(config.dataDir);
+  }
+
+  reconfigure(patch: {
+    apiKey?: string;
+    baseUrl?: string;
+    dailyBudgetUsd?: number;
+    minIntervalMs?: number;
+    timeoutMs?: number;
+  }): void {
+    if (patch.apiKey !== undefined) this.apiKey = patch.apiKey.trim();
+    if (patch.baseUrl !== undefined) {
+      this.baseUrl = (patch.baseUrl.trim() || "https://api.dataxapi.com").replace(/\/+$/, "");
+    }
+    if (patch.dailyBudgetUsd !== undefined && Number.isFinite(patch.dailyBudgetUsd)) {
+      this.dailyBudgetUsd = Math.max(0, patch.dailyBudgetUsd);
+    }
+    if (patch.timeoutMs !== undefined && Number.isFinite(patch.timeoutMs)) {
+      this.timeoutMs = Math.max(1000, patch.timeoutMs);
+    }
+    if (patch.minIntervalMs !== undefined && Number.isFinite(patch.minIntervalMs)) {
+      this.limiter = new SerialRateLimiter(Math.max(0, patch.minIntervalMs));
+    }
   }
 
   get configured(): boolean {
@@ -141,22 +163,56 @@ export class DataXClient {
         try {
           envelope = JSON.parse(text) as DataXEnvelope<T>;
         } catch {
-          throw new DataXApiError(`DataXAPI returned non-JSON (HTTP ${response.status})`, {
+          const err = new DataXApiError(
+            `DataXAPI returned non-JSON (HTTP ${response.status})`,
+            {
+              code: "invalid_response",
+              httpStatus: response.status,
+              envelope: text.slice(0, 2000),
+            },
+          );
+          if (attempt < 2 && (response.status === 429 || response.status >= 500)) {
+            lastError = err;
+            await sleep(400 * 2 ** attempt);
+            continue;
+          }
+          this.config.archive.finishCall(archiveId, {
+            status: "error",
             code: "invalid_response",
             httpStatus: response.status,
-            envelope: text.slice(0, 2000),
+            responsePath: "",
+            error: { message: err.message, body: text.slice(0, 2000) },
+            durationMs: Date.now() - started,
           });
+          throw err;
         }
 
         const amount = Number(envelope.meta?.billing?.amount ?? 0);
         const balance = envelope.meta?.billing?.balance_after
           ? Number(envelope.meta.billing.balance_after)
           : null;
+        const ok = response.ok && envelope.code === "ok";
+        if (
+          !ok &&
+          attempt < 2 &&
+          !envelope.charged &&
+          (response.status === 429 || response.status >= 500 || envelope.retry)
+        ) {
+          lastError = new DataXApiError(envelope.message ?? `DataXAPI error: ${envelope.code}`, {
+            code: envelope.code,
+            httpStatus: response.status,
+            requestId: envelope.request_id,
+            charged: envelope.charged,
+            retry: envelope.retry,
+            envelope,
+          });
+          await sleep(400 * 2 ** attempt);
+          continue;
+        }
         const responsePath = await this.archiveFile.write(
           { capability, params, httpStatus: response.status, response: envelope },
           envelope.request_id,
         );
-        const ok = response.ok && envelope.code === "ok";
         this.config.archive.finishCall(archiveId, {
           requestId: envelope.request_id,
           status: ok ? "ok" : "error",
@@ -189,20 +245,26 @@ export class DataXClient {
       } catch (error) {
         lastError = error;
         if (error instanceof DataXApiError) throw error;
-        const status = (error as { status?: number }).status;
-        if (attempt < 2 && (status === 429 || (status ?? 0) >= 500)) {
-          await sleep(400 * 2 ** attempt);
-          continue;
+        const aborted = options.signal?.aborted === true;
+        if (!aborted && attempt < 2) {
+          const status = (error as { status?: number }).status;
+          if (status === undefined || status === 429 || status >= 500) {
+            await sleep(400 * 2 ** attempt);
+            continue;
+          }
         }
         const message = error instanceof Error ? error.message : String(error);
         this.config.archive.finishCall(archiveId, {
           status: "error",
-          code: "transport_error",
+          code: aborted ? "aborted" : "transport_error",
           responsePath: "",
           error: { message },
           durationMs: Date.now() - started,
         });
-        throw new DataXApiError(message, { code: "transport_error", envelope: error });
+        throw new DataXApiError(message, {
+          code: aborted ? "aborted" : "transport_error",
+          envelope: error,
+        });
       }
     }
 

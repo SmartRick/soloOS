@@ -138,4 +138,46 @@ describe("DataXClient native REST wrapper", () => {
     expect(calls[0]?.code).toBe("not_found");
     db.close();
   });
+
+  it("retries uncharged 503 responses and closes archive call on non-JSON", async () => {
+    const { dir, archive, db } = setup();
+    let attempts = 0;
+    const client = new DataXClient({
+      apiKey: "test-key",
+      dataDir: dir,
+      archive,
+      minIntervalMs: 0,
+      fetchImpl: (async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Response(
+            JSON.stringify({ code: "upstream_busy", message: "busy", charged: false }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify(envelope()), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+    const res = await client.call("douyin.users.search", { query: "重试" });
+    expect(res.code).toBe("ok");
+    expect(attempts).toBe(2);
+
+    const badClient = new DataXClient({
+      apiKey: "test-key",
+      dataDir: dir,
+      archive,
+      minIntervalMs: 0,
+      fetchImpl: (async () => new Response("<html>bad</html>", { status: 400 })) as typeof fetch,
+    });
+    await expect(badClient.call("douyin.users.get", { id: "x" })).rejects.toBeInstanceOf(
+      DataXApiError,
+    );
+    const latest = archive.listCalls()[0];
+    expect(latest?.status).toBe("error");
+    expect(latest?.code).toBe("invalid_response");
+    db.close();
+  });
 });
