@@ -59,36 +59,43 @@ export class Scheduler {
     this.ticking = true;
     try {
       for (const schedule of this.schedules.listEnabled()) {
-        const { day, minute } = localParts(schedule.timezone);
-        if (
-          schedule.lastIntelDay !== day &&
-          withinWindow(minute, schedule.intelTime)
-        ) {
-          this.core.jobs.create({
-            type: "persona.intel_scheduled",
-            personaId: schedule.personaId,
-            payload: {
+        try {
+          const { day, minute } = localParts(schedule.timezone);
+          if (
+            schedule.lastIntelDay !== day &&
+            withinWindow(minute, schedule.intelTime)
+          ) {
+            this.core.jobs.create({
+              type: "persona.intel_scheduled",
               personaId: schedule.personaId,
-              platforms: schedule.platforms,
-              day,
-            },
-          });
-          this.schedules.markIntel(schedule.personaId, day);
-        }
-        if (
-          schedule.lastReviewDay !== day &&
-          withinWindow(minute, schedule.reviewTime)
-        ) {
-          this.core.jobs.create({
-            type: "persona.review_scheduled",
-            personaId: schedule.personaId,
-            payload: {
+              payload: {
+                personaId: schedule.personaId,
+                platforms: schedule.platforms,
+                day,
+              },
+            });
+            this.schedules.markIntel(schedule.personaId, day);
+          }
+          if (
+            schedule.lastReviewDay !== day &&
+            withinWindow(minute, schedule.reviewTime)
+          ) {
+            this.core.jobs.create({
+              type: "persona.review_scheduled",
               personaId: schedule.personaId,
-              day,
-              timeZone: schedule.timezone,
-            },
-          });
-          this.schedules.markReview(schedule.personaId, day);
+              payload: {
+                personaId: schedule.personaId,
+                day,
+                timeZone: schedule.timezone,
+              },
+            });
+            this.schedules.markReview(schedule.personaId, day);
+          }
+        } catch (error) {
+          console.error(
+            `画像 ${schedule.personaId} 定时调度出错：`,
+            error instanceof Error ? error.message : error,
+          );
         }
       }
     } finally {

@@ -46,3 +46,100 @@ it("persists history per persona, rejects stale writes and never resurrects dele
   expect((await save(1)).statusCode).toBe(404);
   expect((await app.inject(base)).json().items).toHaveLength(3);
 });
+
+it("atomically persists multiple choice card answers in a single assistant turn", async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "maitian-conversations-"));
+  const config = { ...loadConfig(), demo: true, dataDir: dir, dbPath: path.join(dir, "demo.db") };
+  ctx = createContext(config);
+  app = Fastify({ logger: false });
+  app.setErrorHandler((error, _request, reply) => reply.code(error instanceof HttpError ? error.statusCode : 400).send({ message: (error as Error).message }));
+  registerConversationRoutes(app, ctx);
+
+  const base = "/api/personas/demo-novel/conversations";
+  const created = (await app.inject({ method: "POST", url: base })).json();
+  const card1 = {
+    id: "choice-q1",
+    type: "choice" as const,
+    question: "你的主要赛道是什么？",
+    mode: "single" as const,
+    options: [
+      { id: "a", label: "网文写作" },
+      { id: "b", label: "AI 效率" },
+    ],
+  };
+  const card2 = {
+    id: "choice-q2",
+    type: "choice" as const,
+    question: "想重点提升哪些环节？",
+    mode: "multi" as const,
+    options: [
+      { id: "x", label: "选题灵感" },
+      { id: "y", label: "开头钩子" },
+    ],
+  };
+  const now = new Date().toISOString();
+  const patchRes = await app.inject({
+    method: "PATCH",
+    url: `${base}/${created.id}`,
+    payload: {
+      revision: 0,
+      messages: [
+        { id: "u-1", role: "user", content: "帮我规划账号", createdAt: now },
+        {
+          id: "a-1",
+          role: "assistant",
+          content: "先确认两个问题：",
+          cards: [card1, card2],
+          parts: [
+            { type: "card", card: card1 },
+            { type: "text", text: "先确认两个问题：" },
+            { type: "card", card: card2 },
+          ],
+          status: "done",
+          createdAt: now,
+        },
+      ],
+    },
+  });
+  expect(patchRes.statusCode).toBe(200);
+  expect(patchRes.json().revision).toBe(1);
+
+  const batchRes = await app.inject({
+    method: "POST",
+    url: `${base}/${created.id}/cards/answer`,
+    payload: {
+      answers: [
+        { cardId: "choice-q1", selectedIds: ["a"], selectedLabels: ["网文写作"], answeredAt: now },
+        {
+          cardId: "choice-q2",
+          selectedIds: ["x", "y"],
+          selectedLabels: ["选题灵感", "开头钩子"],
+          customText: "偏短视频口播",
+          answeredAt: now,
+        },
+      ],
+    },
+  });
+  expect(batchRes.statusCode).toBe(200);
+  const updated = batchRes.json();
+  // Single atomic save bumps revision exactly once (1 -> 2)
+  expect(updated.revision).toBe(2);
+  const assistant = updated.messages[1];
+  expect(assistant.cards[0].answered).toMatchObject({ selectedIds: ["a"], selectedLabels: ["网文写作"] });
+  expect(assistant.cards[1].answered).toMatchObject({
+    selectedIds: ["x", "y"],
+    selectedLabels: ["选题灵感", "开头钩子"],
+    customText: "偏短视频口播",
+  });
+  expect(assistant.parts[0].card.answered.selectedIds).toEqual(["a"]);
+  expect(assistant.parts[2].card.answered.selectedIds).toEqual(["x", "y"]);
+
+  const badRes = await app.inject({
+    method: "POST",
+    url: `/api/personas/demo-creator/conversations/${created.id}/cards/answer`,
+    payload: {
+      answers: [{ cardId: "choice-q1", selectedIds: ["a"], selectedLabels: ["网文写作"] }],
+    },
+  });
+  expect(badRes.statusCode).toBe(404);
+});

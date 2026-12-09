@@ -54,6 +54,13 @@ export function registerPersonaRoutes(
     return reply.status(204).send();
   });
 
+  app.post("/api/personas/:id/restore", async (request) => {
+    const { id } = parse(idParams, request.params);
+    const restored = ctx.core.personas.restore(id);
+    if (!restored) notFound(`persona not found: ${id}`);
+    return restored;
+  });
+
   app.get("/api/personas/:id/context", async (request) => {
     const { id } = parse(idParams, request.params);
     const context = ctx.core.personas.context(id);
@@ -71,8 +78,16 @@ export function registerPersonaRoutes(
     const { id } = parse(idParams, request.params);
     if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
     const input = parse(ownAccountInputSchema, request.body);
-    const account = ctx.core.accounts.add(id, input);
-    return reply.status(201).send(account);
+    try {
+      const account = ctx.core.accounts.add(id, input);
+      return reply.status(201).send(account);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/UNIQUE constraint failed/i.test(message)) {
+        throw new HttpError(409, "同平台下该 UID 账号已存在");
+      }
+      throw error;
+    }
   });
 
   app.delete("/api/accounts/:id", async (request, reply) => {
@@ -97,7 +112,15 @@ export function registerPersonaRoutes(
     if (!account || account.personaId !== body.personaId)
       throw new HttpError(404, "账号不存在或不属于当前画像");
     const { personaId: _personaId, ...patch } = body;
-    return ctx.core.repositories.accounts.update(id, patch);
+    try {
+      return ctx.core.repositories.accounts.update(id, patch);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/UNIQUE constraint failed/i.test(message)) {
+        throw new HttpError(409, "同平台下该 UID 账号已存在");
+      }
+      throw error;
+    }
   });
 
   app.get("/api/personas/:id/posts", async (request) => {

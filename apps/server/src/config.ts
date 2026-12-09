@@ -30,6 +30,7 @@ export interface AppConfig {
     model: string;
     apiKey: string;
     baseUrl: string;
+    apiFormat?: string;
   };
   mcp: {
     token: string;
@@ -66,6 +67,7 @@ export function loadConfig(): AppConfig {
       model: process.env.AGENT_MODEL ?? "deepseek-flash",
       apiKey: demo ? "" : process.env.AGENT_API_KEY ?? "",
       baseUrl: process.env.AGENT_BASE_URL ?? "",
+      apiFormat: process.env.AGENT_API_FORMAT ?? "auto",
     },
     mcp: {
       token: process.env.MAITIAN_MCP_TOKEN ?? "",

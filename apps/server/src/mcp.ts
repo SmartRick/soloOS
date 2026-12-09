@@ -5,6 +5,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { createAgentTools } from "@maitian/agent";
+import { AGENT_REFERENCE_TYPES } from "@maitian/shared";
 import type { AppContext as AgentContext } from "./context.js";
 
 interface McpTool {
@@ -32,9 +33,10 @@ const askSchema = {
       items: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["benchmark", "library", "post"] },
+          type: { type: "string", enum: [...AGENT_REFERENCE_TYPES] },
           id: { type: "string" },
           label: { type: "string" },
+          meta: { type: "string" },
         },
         required: ["type", "id"],
       },
@@ -62,14 +64,18 @@ export function createMcpServer(ctx: AgentContext): Server {
       description:
         "把问题交给麦田的完整创作 Agent（会调用模型和工具，可能产生模型费用）。适合需要跨对标、推荐、内容库做判断和创作的请求。返回最终回答和工具调用摘要。",
       parameters: askSchema,
-      execute: async (_id, params) => {
+      execute: async (_id, params, signal) => {
+        if (ctx.config.demo)
+          throw new Error("演示模式不调用真实模型 API");
         if (!ctx.agent.configured)
           throw new Error("Agent 未配置：请设置 AGENT_PROVIDER / AGENT_MODEL / AGENT_API_KEY");
         let finalText = "";
+        let runError: string | null = null;
         const toolsUsed: string[] = [];
         await ctx.agent.run({
           personaId: params.personaId,
           contentId: params.contentId,
+          signal,
           messages: [
             {
               role: "user",
@@ -81,9 +87,10 @@ export function createMcpServer(ctx: AgentContext): Server {
             if (event.type === "text") finalText = event.text;
             if (event.type === "tool") toolsUsed.push(event.name);
             if (event.type === "done") finalText = event.text;
-            if (event.type === "error") throw new Error(event.message);
+            if (event.type === "error") runError = event.message;
           },
         });
+        if (runError) throw new Error(runError);
         return {
           content: [
             {

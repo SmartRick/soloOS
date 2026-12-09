@@ -1,7 +1,11 @@
 import type { Job, JobRepository } from "@maitian/db";
 import type { CoreServices } from "@maitian/core";
 import type { ContentImportInput } from "@maitian/core";
+import { DataXBudgetError, DataXConfigError } from "@maitian/datax";
 import type { Platform } from "@maitian/shared";
+
+const MAX_TRANSCRIPT_POLLS = 30;
+const MAX_TRANSCRIPT_DURATION_MS = 30 * 60_000;
 
 export type JobHandler = (
   payload: Record<string, unknown>,
@@ -93,6 +97,8 @@ export class JobRunner {
             platform,
             postId,
             job: result.job,
+            pollCount: 1,
+            startedAt: Date.now(),
           },
           runAfter: new Date(
             Date.now() + result.retryAfterSeconds * 1000,
@@ -106,6 +112,8 @@ export class JobRunner {
       const platform = payload.platform as Platform;
       const postId = String(payload.postId ?? "");
       const job = String(payload.job ?? "");
+      const pollCount = Number(payload.pollCount ?? 1);
+      const startedAt = Number(payload.startedAt ?? Date.now());
       if (!personaId || !platform || !postId || !job)
         throw new Error("content.transcript_poll 需要 job/personaId/platform/postId");
       if (signal.aborted) throw new Error("任务已取消");
@@ -113,10 +121,25 @@ export class JobRunner {
       if (!post) throw new Error("内容不存在");
       const result = await this.core.analysis.poll(job, post);
       if (result.pending) {
+        if (
+          pollCount >= MAX_TRANSCRIPT_POLLS ||
+          Date.now() - startedAt >= MAX_TRANSCRIPT_DURATION_MS
+        ) {
+          throw new Error(
+            `转写任务轮询超时（已轮询 ${pollCount} 次，job=${job}）`,
+          );
+        }
         this.core.jobs.create({
           type: "content.transcript_poll",
           personaId,
-          payload: { personaId, platform, postId, job: result.job },
+          payload: {
+            personaId,
+            platform,
+            postId,
+            job: result.job,
+            pollCount: pollCount + 1,
+            startedAt,
+          },
           runAfter: new Date(
             Date.now() + result.retryAfterSeconds * 1000,
           ).toISOString(),
@@ -194,20 +217,34 @@ export class JobRunner {
         throw new Error(`没有注册任务处理器：${job.type}`);
       const result = await handler(job.payload, controller.signal, job);
       const after = this.repo.get(job.id);
-      if (controller.signal.aborted || after?.cancelRequested) {
+      if (after?.cancelRequested) {
+        this.repo.markCancelled(job.id);
+      } else if (controller.signal.aborted && this.stopped) {
+        // 服务优雅停机：保留 running 状态供下次启动 recoverRunning() 恢复
+        return;
+      } else if (controller.signal.aborted) {
         this.repo.markCancelled(job.id);
       } else {
         this.repo.complete(job.id, result);
       }
     } catch (error) {
       const after = this.repo.get(job.id);
-      if (controller.signal.aborted || after?.cancelRequested) {
+      if (after?.cancelRequested) {
+        this.repo.markCancelled(job.id);
+      } else if (controller.signal.aborted && this.stopped) {
+        return;
+      } else if (controller.signal.aborted) {
         this.repo.markCancelled(job.id);
       } else {
         const message =
           error instanceof Error ? error.message : String(error);
+        const nonRetryable =
+          error instanceof DataXConfigError ||
+          error instanceof DataXBudgetError ||
+          message.includes("轮询超时") ||
+          message.includes("不支持");
         this.repo.fail(job.id, message, {
-          maxAttempts: 3,
+          maxAttempts: nonRetryable ? job.attempts : 3,
           retryAfter: new Date(Date.now() + 30_000 * job.attempts).toISOString(),
         });
       }

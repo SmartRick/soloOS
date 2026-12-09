@@ -5,6 +5,15 @@ import type { AppContext } from "../context.js";
 import { HttpError, notFound } from "../http.js";
 
 const personaParams = z.object({ id: z.string().min(1) });
+function isValidTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const scheduleBody = z.object({
   enabled: z.boolean().optional(),
   intelTime: z
@@ -15,7 +24,13 @@ const scheduleBody = z.object({
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "时间格式应为 HH:MM")
     .optional(),
-  timezone: z.string().trim().min(1).max(80).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine(isValidTimeZone, "无效的 IANA 时区（例如 Asia/Shanghai）")
+    .optional(),
   platforms: z.array(platformSchema).min(1).max(9).optional(),
 });
 

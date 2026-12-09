@@ -5,6 +5,7 @@ import {
   libraryItemInputSchema,
   libraryProposalInputSchema,
   platformSchema,
+  publishPlatformSchema,
   LIBRARY_PROPOSAL_STATUSES,
   LIBRARY_STATUSES,
 } from "@maitian/shared";
@@ -52,7 +53,8 @@ const libraryPatch = z.object({
   body: z.string().max(200000).optional(),
   notes: z.string().max(200000).optional(),
   tags: z.array(z.string().max(40)).max(30).optional(),
-  episodeId: z.string().max(120).optional(),
+  targetPlatforms: z.array(publishPlatformSchema).max(12).optional(),
+  episodeId: z.string().max(120).nullable().optional(),
   platform: platformSchema.nullable().optional(),
   folderId: z.number().int().positive().nullable().optional(),
   expectedRevision: z.number().int().nonnegative().optional(),
@@ -135,6 +137,21 @@ export function registerLibraryRoutes(
       .parse(request.params);
     return ownedItem(ctx, personaId, id);
   });
+
+  app.delete(
+    "/api/personas/:personaId/library/:id",
+    async (request, reply) => {
+      const { personaId, id } = z
+        .object({
+          personaId: z.string().min(1),
+          id: z.coerce.number().int().positive(),
+        })
+        .parse(request.params);
+      ownedItem(ctx, personaId, id);
+      ctx.core.library.delete(id);
+      return reply.status(204).send();
+    },
+  );
 
   app.get("/api/personas/:personaId/library/:id/versions", async (request) => {
     const { personaId, id } = z
@@ -333,10 +350,10 @@ export function registerLibraryRoutes(
       const { personaId, id } = parse(folderParams, request.params);
       ownedFolder(ctx, personaId, id);
       const patch = parse(folderPatch, request.body);
-      if (
-        patch.name &&
-        ctx.core.library.findFolderByName(personaId, patch.name)?.id !== id
-      )
+      const existing = patch.name
+        ? ctx.core.library.findFolderByName(personaId, patch.name)
+        : null;
+      if (existing && existing.id !== id)
         throw new HttpError(409, "同名文件夹已存在");
       return ctx.core.library.updateFolder(id, patch);
     },
@@ -380,9 +397,42 @@ export function registerLibraryRoutes(
     );
   });
 
+  app.patch("/api/personas/:personaId/insights/:id", async (request) => {
+    const { personaId, id } = parse(folderParams, request.params);
+    const existing = ctx.core.insights.get(id);
+    if (!existing || existing.personaId !== personaId)
+      throw new HttpError(404, "洞察不存在或不属于当前画像");
+    const patch = parse(
+      z.object({
+        kind: z.string().trim().min(1).max(40).optional(),
+        statement: z.string().trim().min(1).max(2000).optional(),
+        confidence: z.number().min(0).max(1).nullable().optional(),
+        evidence: z.record(z.string(), z.unknown()).optional(),
+      }),
+      request.body ?? {},
+    );
+    return ctx.core.insights.update(id, patch);
+  });
+
+  app.delete(
+    "/api/personas/:personaId/insights/:id",
+    async (request, reply) => {
+      const { personaId, id } = parse(folderParams, request.params);
+      const existing = ctx.core.insights.get(id);
+      if (!existing || existing.personaId !== personaId)
+        throw new HttpError(404, "洞察不存在或不属于当前画像");
+      ctx.core.insights.delete(id);
+      return reply.status(204).send();
+    },
+  );
+
   app.get("/api/personas/:id/runs", async (request) => {
     const { id } = parse(personaParams, request.params);
     if (!ctx.core.personas.get(id)) notFound(`persona not found: ${id}`);
-    return { items: ctx.core.agentRuns.list(id) };
+    const limit = Math.min(
+      Math.max(Number((request.query as { limit?: string })?.limit ?? 50) || 50, 1),
+      200,
+    );
+    return { items: ctx.core.agentRuns.list(id, limit) };
   });
 }

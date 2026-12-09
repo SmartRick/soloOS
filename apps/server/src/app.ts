@@ -1,10 +1,24 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import fs from "node:fs";
 import path from "node:path";
 import { ZodError } from "zod";
 import { DataXApiError, DataXBudgetError, DataXConfigError } from "@maitian/datax";
+import {
+  ArchiveNotesError,
+  InvalidScheduleError,
+  PublishLockError,
+  ScheduleConflictError,
+} from "@maitian/publish";
+import {
+  hasAuthConfigured,
+  isLoopbackRequest,
+  isPublicBypassPath,
+  isRequestAuthorized,
+  sendUnauthorized,
+} from "./auth.js";
 import type { AppContext } from "./context.js";
 import { HttpError } from "./http.js";
 import { registerPersonaRoutes } from "./routes/personas.js";
@@ -24,17 +38,86 @@ import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerPublishRoutes } from "./routes/publish.js";
 
 export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
+  const logFile = process.env.MAITIAN_LOG_FILE?.trim();
+  const loggerStream = logFile
+    ? {
+        write(chunk: string) {
+          const safe = chunk.replace(/(\?key=)[^&#\s"]+/g, "$1[已隐藏]");
+          process.stdout.write(safe);
+        },
+      }
+    : undefined;
   const app = Fastify({
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
       redact: ["req.url", "req.headers.authorization", "req.headers.cookie"],
+      ...(loggerStream ? { stream: loggerStream } : {}),
     },
     bodyLimit: 16 * 1024 * 1024,
   });
 
   await app.register(cors, {
     origin: ctx.config.webOrigins,
-    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  });
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: 4 * 1024 * 1024 * 1024, // 4 GB for full video uploads streamed to disk
+      files: 6,
+      fields: 20,
+    },
+  });
+
+  app.addHook("onClose", async () => {
+    ctx.activeRuns.dispose();
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.method === "OPTIONS") return;
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (isPublicBypassPath(url.pathname)) return;
+    const web = ctx.publishConfig.get().web;
+    if (hasAuthConfigured(web)) {
+      const auth = await isRequestAuthorized(request, web);
+      if (!auth.ok) {
+        return sendUnauthorized(request, reply);
+      }
+      if (auth.viaQueryKey && !url.pathname.startsWith("/api/")) {
+        const isHttps =
+          request.headers["x-forwarded-proto"] === "https" ||
+          /https/i.test(String(request.headers["cf-visitor"] ?? ""));
+        url.searchParams.delete("key");
+        const location = `${url.pathname}${url.search}`;
+        reply.header(
+          "set-cookie",
+          `mt_key=${encodeURIComponent(auth.viaQueryKey)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`,
+        );
+        return reply.redirect(location || "/", 302);
+      }
+      return;
+    }
+    // 未配置口令/Cloudflare Access 时，拒绝非本机回环请求访问（fail-closed）
+    if (!isLoopbackRequest(request)) {
+      return sendUnauthorized(
+        request,
+        reply,
+        "远程访问前请先在本机系统设置中配置访问口令（web.key）或 Cloudflare Access",
+      );
+    }
+  });
+
+  app.get("/manifest.webmanifest", async (_request, reply) => {
+    const name = ctx.publishConfig.get().name || "麦田";
+    return reply.type("application/manifest+json").send({
+      name,
+      short_name: name,
+      start_url: "/",
+      display: "standalone",
+      background_color: "#f5f5f7",
+      theme_color: "#f5f5f7",
+      icons: [{ src: "/brand/maitian.png", sizes: "512x512", type: "image/png" }],
+    });
   });
 
   app.get("/api/health", async () => ({
@@ -66,8 +149,29 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
   registerPublishRoutes(app, ctx);
   registerMcpRoute(app, ctx);
   const webDist = path.join(REPO_ROOT, "apps", "web", "dist");
-  if (fs.existsSync(path.join(webDist, "index.html"))) {
+  const webIndex = path.join(webDist, "index.html");
+  if (fs.existsSync(webIndex)) {
     await app.register(fastifyStatic, { root: webDist, prefix: "/" });
+    app.setNotFoundHandler((request, reply) => {
+      const urlPath = request.url.split("?")[0] || "/";
+      if (
+        request.method === "GET" &&
+        !urlPath.startsWith("/api/") &&
+        urlPath !== "/api" &&
+        !urlPath.startsWith("/mcp") &&
+        !path.extname(urlPath)
+      ) {
+        return reply
+          .header("cache-control", "no-cache")
+          .type("text/html; charset=utf-8")
+          .send(fs.readFileSync(webIndex, "utf8"));
+      }
+      return reply.status(404).send({
+        error: "Not Found",
+        message: `Route ${request.method}:${request.url} not found`,
+        statusCode: 404,
+      });
+    });
   }
 
   app.setErrorHandler((error, _request, reply) => {
@@ -76,6 +180,33 @@ export async function createApp(ctx: AppContext): Promise<FastifyInstance> {
         error: "request_failed",
         message: error.message,
         details: error.details,
+      });
+    }
+    if (
+      error instanceof PublishLockError ||
+      (error as { code?: string })?.code === "PUBLISH_LOCKED"
+    ) {
+      return reply.status(409).send({
+        error: "publish_locked",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    if (error instanceof ScheduleConflictError) {
+      return reply.status(409).send({
+        error: error.message,
+        message: error.message,
+      });
+    }
+    if (error instanceof InvalidScheduleError) {
+      return reply.status(400).send({
+        error: error.message,
+        message: error.message,
+      });
+    }
+    if (error instanceof ArchiveNotesError) {
+      return reply.status(error.statusCode).send({
+        error: error.message,
+        message: error.message,
       });
     }
     if (error instanceof ZodError) {

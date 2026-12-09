@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { ConversationRepository, type DB } from "@maitian/db";
+import { ConversationRepository, PublishRepository, type DB } from "@maitian/db";
 
 const TOPICS = [
   { id: "demo-creator", name: "AI 内容工作流", vertical: "AI 与创作", keywords: ["AI 工作流", "内容创作", "一个人团队"],
@@ -26,6 +26,7 @@ export function seedDemo(db: DB, dataDir: string): void {
     seedDemoConversations(db);
     seedDemoHistory(db);
     seedDemoAnalysis(db);
+    seedDemoPublish(db, dataDir);
     return;
   }
   const archiveDir = path.join(dataDir, "archive", "demo");
@@ -93,6 +94,7 @@ export function seedDemo(db: DB, dataDir: string): void {
   seedDemoConversations(db);
   seedDemoHistory(db);
   seedDemoAnalysis(db);
+  seedDemoPublish(db, dataDir);
 }
 
 function demoDay(offset: number): string {
@@ -248,4 +250,221 @@ function seedDemoConversations(db: DB) {
     db.prepare("INSERT INTO meta(key,value) VALUES ('demo-conversations-v1',?)").run(new Date().toISOString());
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
+}
+
+function demoWideCover(title: string, index: number): string {
+  const colors = ["#d9c8ff", "#b9e0ec", "#f3d98c", "#c4dcc8", "#efbfbb", "#d6d7ee"];
+  const lines = title.match(/.{1,9}/g) ?? [title];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#f5f2ea"/><rect x="44" y="42" width="188" height="42" rx="10" fill="${colors[index % colors.length]}"/><text x="62" y="70" font-size="21" font-family="sans-serif" fill="#1d1d1f">麦田 · 第 ${index + 1} 期</text>${lines.map((line, n) => `<text x="44" y="${210 + n * 86}" font-size="56" font-weight="700" font-family="Microsoft YaHei,PingFang SC,sans-serif" fill="#1d1d1f">${xml(line)}</text>`).join("")}<rect x="44" y="510" width="320" height="10" rx="5" fill="${colors[index % colors.length]}"/><text x="44" y="556" font-size="18" font-family="sans-serif" fill="#6e6e73">DEMO EPISODE / 演示样例</text></svg>`;
+}
+
+function seedDemoPublish(db: DB, dataDir: string): void {
+  if (db.prepare("SELECT value FROM meta WHERE key='demo-publish-v1'").get()) return;
+  const repo = new PublishRepository(db);
+  if (repo.episodes().length > 0) {
+    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('demo-publish-v1',?)").run(new Date().toISOString());
+    return;
+  }
+  const publishRoot = path.join(dataDir, "publish-demo");
+  fs.mkdirSync(publishRoot, { recursive: true });
+  const platforms = [
+    "bilibili",
+    "douyin",
+    "xhs",
+    "channels",
+    "youtube",
+    "x",
+    "instagram",
+    "threads",
+  ];
+  const nowIso = new Date().toISOString();
+  const todaySlash = (() => {
+    const d = new Date(Date.now() + 8 * 3600e3);
+    return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+  })();
+
+  repo.setSetting("publish.config", {
+    name: "麦田 · 演示",
+    driver: "direct",
+    plugin: "store",
+    chromePort: 9333,
+    chromeProfile: "~/publish-hub/chrome-profile",
+    rootPath: publishRoot,
+    web: { host: "127.0.0.1", port: 8790, key: "", widgetToken: "demo-widget-token" },
+  });
+
+  const defs = [
+    { id: "demo-ep-1", ep: 1, nick: "一人工作流", title: "一人工作流｜用 AI 搭完每周三条视频的流水线", offsetDays: 12, status: "published", baseViews: 24800, dur: 412, campaign: "workflow-01" },
+    { id: "demo-ep-2", ep: 2, nick: "记忆管理法", title: "记忆管理法｜让 Agent 越用越懂你的三层目录", offsetDays: 9, status: "published", baseViews: 31600, dur: 538, campaign: "memory-02" },
+    { id: "demo-ep-3", ep: 3, nick: "选题周会", title: "选题周会｜15 分钟从对标账号里筛出高潜话题", offsetDays: 6, status: "published", baseViews: 19400, dur: 365, campaign: "topic-03" },
+    { id: "demo-ep-4", ep: 4, nick: "多平台分发", title: "多平台分发｜一套素材一次填完 8 个平台", offsetDays: 2, status: "published", baseViews: 42100, dur: 486, campaign: "publish-04" },
+    { id: "demo-ep-5", ep: 5, nick: "脚本拆解", title: "脚本拆解｜高完播开头为什么都只讲一件事", offsetDays: -1, status: "waiting", baseViews: 0, dur: 390, campaign: "hook-05" },
+    { id: "demo-ep-6", ep: 6, nick: "复盘模板", title: "复盘模板｜发完 72 小时只盯这四个指标", offsetDays: -3, status: "planned", baseViews: 0, dur: 440, campaign: "review-06" },
+  ];
+  const weights: Record<string, number> = {
+    bilibili: 0.24,
+    douyin: 0.30,
+    xhs: 0.16,
+    channels: 0.10,
+    youtube: 0.08,
+    x: 0.06,
+    instagram: 0.04,
+    threads: 0.02,
+  };
+
+  const usedLib = db
+    .prepare("SELECT id FROM library_items WHERE persona_id='demo-creator' AND status='used' LIMIT 1")
+    .get() as { id?: number } | undefined;
+
+  db.exec("BEGIN");
+  try {
+    for (const [idx, def] of defs.entries()) {
+      const epDir = path.join(publishRoot, def.id);
+      fs.mkdirSync(epDir, { recursive: true });
+      fs.writeFileSync(path.join(epDir, "cover-3x4.svg"), demoCover(def.nick, idx));
+      fs.writeFileSync(path.join(epDir, "cover-4x3.svg"), demoWideCover(def.nick, idx));
+      const schedDate = new Date(Date.now() - def.offsetDays * 86_400_000);
+      const schedIso = new Date(schedDate.getTime() + 8 * 3600e3)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ");
+      const createdAt = new Date(schedDate.getTime() - 6 * 3600e3).toISOString();
+
+      const platformCopy: Record<string, unknown> = {};
+      for (const p of platforms) {
+        const utm = ["bilibili", "youtube", "x"].includes(p)
+          ? `\n\n完整资料：https://example.com/kit?utm_source=${p}&utm_medium=video&utm_campaign=${def.campaign}`
+          : "";
+        platformCopy[p] = {
+          title: def.title,
+          shortTitle: def.nick,
+          desc: `围绕「${def.nick}」拆解真实操作步骤与避坑清单（演示文案）。${utm}`,
+          tags: ["AI工作流", "自媒体", def.nick],
+          covers: p === "youtube" ? ["4x3"] : ["3x4", "4x3"],
+          published_at: def.status === "published" ? schedIso : "",
+          published_title: def.title,
+          url: def.status === "published" ? `https://example.com/${p}/${def.id}?utm_campaign=${def.campaign}` : "",
+        };
+      }
+      const project = {
+        id: def.id,
+        episode: def.ep,
+        series: "AI 内容工作流",
+        nick: def.nick,
+        name: def.title,
+        schedule: `${schedIso.replace(" ", "T")}:00+08:00`,
+        durationSec: def.dur,
+        covers: { "3x4": "cover-3x4.svg", "4x3": "cover-4x3.svg" },
+        platforms: platformCopy,
+      };
+      fs.writeFileSync(path.join(epDir, "publish.json"), JSON.stringify(project, null, 2));
+      fs.writeFileSync(path.join(epDir, "发布素材.md"), `# ${def.title}\n\n> 序号：${def.ep}\n> 定时发布：${schedIso}\n\n演示发布素材。\n`);
+
+      const linkedLibId = def.id === "demo-ep-4" && usedLib?.id ? usedLib.id : null;
+      repo.upsertEpisode({
+        id: def.id,
+        episode: def.ep,
+        name: def.title,
+        dir: epDir,
+        schedule: project.schedule,
+        libraryItemId: linkedLibId,
+        createdAt,
+      });
+      if (linkedLibId) {
+        db.prepare("UPDATE library_items SET episode_id=? WHERE id=?").run(def.id, linkedLibId);
+      }
+      repo.saveSnapshot(def.id, project);
+
+      for (const p of platforms) {
+        if (def.status === "published") {
+          repo.setTask(def.id, p, "published", "已发布", {
+            url: `https://example.com/${p}/${def.id}`,
+            publishedAt: schedDate.toISOString(),
+            publishedTitle: def.title,
+          });
+          const totalViews = Math.round(def.baseViews * (weights[p] ?? 0.05));
+          const maxAge = Math.min(def.offsetDays, 7);
+          for (let age = 0; age <= maxAge; age++) {
+            const ratio = age === 0 ? 0.28 : Math.min(1, 0.28 + (age / Math.max(1, maxAge)) * 0.72);
+            const views = Math.round(totalViews * ratio);
+            const likes = Math.round(views * 0.048);
+            const comments = Math.round(views * 0.006);
+            const favorites = Math.round(views * 0.022);
+            const shares = Math.round(views * 0.008);
+            repo.saveMetric(demoDay(def.offsetDays - age), def.id, p, {
+              views,
+              likes,
+              comments,
+              favorites,
+              shares,
+            });
+          }
+          for (const h of [2, 12, 24, 48, 72]) {
+            const ts = schedDate.getTime() + h * 3600e3;
+            if (ts > Date.now()) continue;
+            const ratio = Math.min(1, 0.14 + (h / 72) * 0.78);
+            const views = Math.round(totalViews * ratio);
+            db.prepare(
+              "INSERT OR IGNORE INTO publish_samples(ts,episode_id,platform,views,likes,comments,favorites,shares) VALUES (?,?,?,?,?,?,?,?)",
+            ).run(
+              new Date(ts).toISOString().slice(0, 16),
+              def.id,
+              p,
+              views,
+              Math.round(views * 0.045),
+              Math.round(views * 0.005),
+              Math.round(views * 0.02),
+              Math.round(views * 0.007),
+            );
+          }
+        } else if (def.status === "waiting") {
+          const isDomestic = ["bilibili", "douyin", "xhs", "channels"].includes(p);
+          repo.setTask(
+            def.id,
+            p,
+            isDomestic ? "awaiting_user" : "scheduled",
+            isDomestic ? "已设定时，核对后点「定时发布」" : "已自动定时",
+          );
+        } else {
+          repo.setTask(def.id, p, "planned", "计划中");
+        }
+      }
+      repo.log(def.id, "", def.status === "published" ? "links" : "plan", def.status === "published" ? "已同步 8 个平台链接" : "已登记排期");
+    }
+
+    const baseFans: Record<string, number> = {
+      bilibili: 18400,
+      douyin: 26900,
+      xhs: 14200,
+      channels: 8600,
+      youtube: 6300,
+      x: 9100,
+      instagram: 3800,
+      threads: 2400,
+    };
+    const insertFollower = db.prepare(
+      "INSERT OR IGNORE INTO publish_followers(day,platform,total,gain,loss,source,collected_at) VALUES (?,?,?,?,?,?,?)",
+    );
+    for (const p of platforms) {
+      const start = baseFans[p] ?? 2000;
+      let cur = start;
+      for (let offset = 13; offset >= 0; offset--) {
+        const gain = Math.round((start * 0.0028) + ((13 - offset) % 3) * 14);
+        const loss = Math.round(gain * 0.18);
+        cur += gain - loss;
+        insertFollower.run(demoDay(offset), p, cur, gain, loss, "demo", nowIso);
+      }
+      repo.setMeta(`login:${p}`, p === "channels" ? "out" : "ok");
+      repo.setMeta(`loginReason:${p}`, p === "channels" ? "演示：需重新扫码" : "");
+      repo.setMeta(`loginDay:${p}`, todaySlash);
+    }
+
+    repo.setMeta("doctorDay", todaySlash);
+    repo.setMeta("metricsDay", todaySlash);
+    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('demo-publish-v1',?)").run(nowIso);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }

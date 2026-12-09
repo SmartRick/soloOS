@@ -50,9 +50,44 @@ it("exposes the agent tool catalogue over MCP", async () => {
         "library_propose",
         "library_update",
         "folder_create",
+        "publish_overview",
+        "publish_episodes",
+        "publish_episode_get",
         "agent_ask",
       ]),
     );
+    // Must not expose write/publish execution tools over MCP
+    expect(names).not.toContain("publish_run");
+    expect(names).not.toContain("publish_submit");
+
+    const pubOverview = await client.callTool({
+      name: "publish_overview",
+      arguments: {},
+    });
+    expect(pubOverview.isError).toBeFalsy();
+    const pubText = (
+      pubOverview.content as Array<{ type: string; text?: string }>
+    )
+      .map((part) => part.text ?? "")
+      .join("\n");
+    expect(pubText).toContain("demo-ep-");
+
+    const pubDetail = await client.callTool({
+      name: "publish_episode_get",
+      arguments: { episodeId: "demo-ep-4" },
+    });
+    expect(pubDetail.isError).toBeFalsy();
+    const detailText = (
+      pubDetail.content as Array<{ type: string; text?: string }>
+    )
+      .map((part) => part.text ?? "")
+      .join("\n");
+    const parsedDetail = JSON.parse(detailText) as {
+      episode?: Record<string, unknown>;
+    };
+    expect(parsedDetail.episode?.id).toBe("demo-ep-4");
+    expect(parsedDetail.episode?.dir).toBeUndefined();
+
     const result = await client.callTool({
       name: "persona_list",
       arguments: {},
