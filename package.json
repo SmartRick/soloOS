@@ -28,7 +28,6 @@
     "validate": "node tools/validate.mjs",
     "maitian": "node tools/maitian.mjs",
     "db:migrate": "pnpm --filter @maitian/db migrate",
-    "migrate:publish": "pnpm --filter @maitian/server migrate:publish",
     "mcp": "pnpm --filter @maitian/server mcp",
     "eval:agent": "tsx scripts/eval-agent.ts"
   },

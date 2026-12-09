@@ -2,6 +2,70 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "麦田：一键启动 APP",
+      "detail": "生产模式：源码有更新时自动构建，启动 8790，就绪后自动打开浏览器",
+      "type": "shell",
+      "command": "node",
+      "args": ["scripts/launch-app.mjs"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "麦田：一键启动 APP（开发模式）",
+      "detail": "热更新：API 8790 + Web 5173，就绪后自动打开浏览器",
+      "type": "shell",
+      "command": "node",
+      "args": ["scripts/launch-app.mjs", "--dev"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "麦田：重新构建并启动 APP",
+      "detail": "强制 pnpm build 后按生产模式启动，适合改完代码不想等自动判断时",
+      "type": "shell",
+      "command": "node",
+      "args": ["scripts/launch-app.mjs", "--build"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "麦田：一键启动开发环境",
       "detail": "Windows：检查 Node/pnpm/端口，启动 API 8790 + Web 5173",
       "type": "shell",
@@ -16,10 +80,7 @@
       "options": {
         "cwd": "${workspaceFolder}"
       },
-      "group": {
-        "kind": "build",
-        "isDefault": true
-      },
+      "group": "build",
       "presentation": {
         "reveal": "always",
         "panel": "dedicated",

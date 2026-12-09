@@ -1,13 +1,13 @@
-# 保留原前端：删除入口不等于重写界面
+# 前端演进边界：统一 React 架构与 Apple 浅色卡片基线
 
-适用：修改新工作台、原运营页面或其集成方式。
-更新：2026-11-26｜状态：已验证
+适用：修改工作台与运营页面（`Operations*.tsx`）、导航、调度与样式体系。
+更新：2026-12-06｜状态：已验证
 
 ## 用户明确的边界
 
-原有模板、样式、图表、动画和业务逻辑都必须保留。用户要求删除的是「演示数据 · 独立数据库」工具栏、刷新/完整视图按钮和 `/legacy/*` 独立网页入口。曾把这一要求错误扩大为用 React/Recharts 重写全部运营页面，用户明确反对。以后不得据此重写或删除原 UI。
-
-原页面的视觉/行为基线已复制到 `apps/web/src/styles/legacy/`，React 页用 `LegacyShadow` 注入 `tokens.css` / `mt.css` 做 1:1；旧 `src/web`、`OriginalOperationsPage` 和 iframe 已删除。只允许为接口路径和顶栏适配做必要改动，不得改视觉数值、class 或 DOM 结构。
+- **2026-12-06 决策更新**：用户明确授权将全部 `Operations*.tsx` 页面迁出 `LegacyShadow`（移除 `LegacyShadow.tsx`、`LegacyColumnChart.tsx` 与 `apps/web/src/styles/legacy/`），统一使用 React + 工作台组件样式（`apps/web/src/styles/operations.css`），同时**延续原 Apple 浅色卡片视觉语言**（`#f5f5f7` 背景、白色圆角卡片、柔和阴影、`--accent: #0071e3`）。
+- 同步彻底移除「转化与销售」模块（前后端含小鹅通 `xiaoe` 与知识站 `zsz` 同步、API、守护进程循环、`publish_site_*` 表由 migration v12 删除），并将发布档案升级为「发布中心」、把发布守护进程调度统一收拢到「任务与调度」页。
+- （历史背景：2026-11-26 曾要求禁止未经授权扩大删除范围而重写原 UI；后续若再做大规模视觉改版仍须先征得用户确认。）
 
 ## 本机开发与调试
 

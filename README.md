@@ -102,6 +102,8 @@ node tools/maitian.mjs doctor            # 登录完检查各平台登录态和�
 
 打开 `http://127.0.0.1:8790/`（开发模式用 `http://127.0.0.1:5173/`）完成设置。常驻服务用 `scripts/install-launchd.sh`（macOS）或 `4-start.bat` / 任务计划程序（Windows）。
 
+在 VS Code 里打开仓库后，按 `Ctrl+Shift+B` 会运行「麦田：一键启动 APP」：源码有更新时自动构建，启动 8790，就绪后自动打开浏览器。要热更新时改用任务「麦田：一键启动 APP（开发模式）」；命令行也可以直接 `node scripts/launch-app.mjs --dev`。
+
 ### 三级上手
 
 | 级别 | 你能得到 | 要装的 | 大概时间 |
