@@ -1,6 +1,12 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { CoreServices } from "@maitian/core";
 import type { LibraryStatus, Platform } from "@maitian/shared";
+import {
+  createExtendedAgentTools,
+  type AgentUiEmitter,
+} from "./tools-extended.js";
+
+export type { AgentUiEmitter };
 
 function text(value: unknown): {
   content: Array<{ type: "text"; text: string }>;
@@ -39,7 +45,10 @@ const PLATFORM_VALUES = [
 
 const STATUS_VALUES = ["saved", "scripting", "used", "archived"];
 
-export function createAgentTools(services: CoreServices): AgentTool<any>[] {
+export function createAgentTools(
+  services: CoreServices,
+  emit?: AgentUiEmitter,
+): AgentTool<any>[] {
   const personaList: AgentTool<any> = {
     name: "persona_list",
     label: "画像列表",
@@ -372,12 +381,13 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
       },
       ["personaId", "title"],
     ),
-    execute: async (_id, params) =>
-      text(
+    execute: async (_id, params) => {
+      const status = (params.status ?? "saved") as LibraryStatus;
+      return text(
         services.library.create({
           personaId: params.personaId,
-          kind: params.status === "saved" ? "inspiration" : "topic",
-          status: (params.status ?? "saved") as LibraryStatus,
+          kind: status === "saved" ? "inspiration" : "topic",
+          status,
           title: params.title,
           angle: params.angle ?? "",
           body: params.body ?? "",
@@ -386,7 +396,8 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
           platform: params.platform as Platform | undefined,
           folderId: params.folderId,
         }),
-      ),
+      );
+    },
   };
 
   const libraryPropose: AgentTool<any> = {
@@ -443,6 +454,23 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
         baseRevision: expectedRevision,
         summary,
         patch,
+      });
+      emit?.card({
+        id: `proposal-${proposal.id}`,
+        type: "collection",
+        title: "已提交待确认修改建议",
+        layout: "single",
+        items: [
+          {
+            kind: "proposal",
+            id: proposal.id,
+            itemId: existing.id,
+            title: existing.title || `内容 ${existing.id}`,
+            summary: summary || "已生成修改建议，请在内容库对比 diff 后确认应用",
+            status: proposal.status,
+            baseRevision: proposal.baseRevision,
+          },
+        ],
       });
       return text({
         proposal,
@@ -885,6 +913,219 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
     execute: async () => text(services.archive.spend()),
   };
 
+  const publishOverview: AgentTool<any> = {
+    name: "publish_overview",
+    label: "发布中控总览（只读）",
+    description:
+      "只读查看多平台发布中控总览：总期数、各状态任务数、最新各平台自有粉丝总量与最近 5 期播放数据。不执行任何发布或改配置操作。",
+    parameters: jsonSchema({}),
+    execute: async () => {
+      const episodes = services.publishRepo.episodes();
+      const taskStates: Record<string, number> = {};
+      const recent = episodes.slice(0, 5).map((ep) => {
+        const tasks = services.publishRepo.getTasks(ep.id);
+        const latest = new Map<string, number>();
+        for (const m of services.publishRepo.metricsForEpisode(ep.id, 300)) {
+          if (!latest.has(m.platform) && m.views != null)
+            latest.set(m.platform, m.views);
+        }
+        return {
+          id: ep.id,
+          episode: ep.episode,
+          name: ep.name,
+          schedule: ep.schedule,
+          libraryItemId: ep.libraryItemId,
+          totalViews: [...latest.values()].reduce((s, v) => s + v, 0),
+          publishedPlatforms: tasks.filter((t) => t.state === "published").length,
+          awaitingPlatforms: tasks.filter((t) => t.state === "awaiting_user").length,
+        };
+      });
+      for (const ep of episodes) {
+        for (const t of services.publishRepo.getTasks(ep.id)) {
+          taskStates[t.state] = (taskStates[t.state] ?? 0) + 1;
+        }
+      }
+      const fansByPlatform: Record<string, { total: number; day: string }> = {};
+      for (const row of services.publishRepo.followers({ days: 40 })) {
+        if (row.total != null) {
+          fansByPlatform[row.platform] = { total: row.total, day: row.day };
+        }
+      }
+      const totalFollowers = Object.values(fansByPlatform).reduce(
+        (sum, item) => sum + item.total,
+        0,
+      );
+      return text({
+        episodeCount: episodes.length,
+        taskStates,
+        totalFollowers,
+        followers: fansByPlatform,
+        recentEpisodes: recent,
+      });
+    },
+  };
+
+  const publishEpisodes: AgentTool<any> = {
+    name: "publish_episodes",
+    label: "发布期数列表（只读）",
+    description:
+      "只读列出发布中控里的期数与播放汇总，可选按 personaId 仅查看关联了该画像内容库的期数。",
+    parameters: jsonSchema({
+      personaId: { type: "string" },
+      limit: { type: "number" },
+    }),
+    execute: async (_id, params) => {
+      const limit = Math.min(Math.max(Number(params.limit ?? 15), 1), 50);
+      let linkedIds: Set<string> | null = null;
+      if (params.personaId) {
+        linkedIds = new Set(
+          services.library
+            .list(String(params.personaId))
+            .map((item) => item.episodeId)
+            .filter((value): value is string => Boolean(value)),
+        );
+      }
+      const rows = services.publishRepo
+        .episodes()
+        .filter((ep) => !linkedIds || linkedIds.has(ep.id))
+        .slice(0, limit)
+        .map((ep) => {
+          const tasks = services.publishRepo.getTasks(ep.id);
+          const latest = new Map<string, number>();
+          for (const m of services.publishRepo.metricsForEpisode(ep.id, 300)) {
+            if (!latest.has(m.platform) && m.views != null)
+              latest.set(m.platform, m.views);
+          }
+          return {
+            id: ep.id,
+            episode: ep.episode,
+            name: ep.name,
+            schedule: ep.schedule,
+            createdAt: ep.createdAt,
+            libraryItemId: ep.libraryItemId,
+            totalViews: [...latest.values()].reduce((s, v) => s + v, 0),
+            tasks: tasks.map((t) => ({
+              platform: t.platform,
+              state: t.state,
+              url: t.url,
+            })),
+          };
+        });
+      return text({ items: rows });
+    },
+  };
+
+  const publishEpisodeGet: AgentTool<any> = {
+    name: "publish_episode_get",
+    label: "发布期数详情（只读）",
+    description:
+      "只读查看某一期发布工程的各平台任务状态、链接、最新播放/点赞/评论/收藏/转发指标和最近日志（不含本机路径）。",
+    parameters: jsonSchema(
+      {
+        episodeId: { type: "string" },
+      },
+      ["episodeId"],
+    ),
+    execute: async (_id, params) => {
+      const ep = services.publishRepo.getEpisode(String(params.episodeId));
+      if (!ep) throw new Error(`发布期数不存在：${params.episodeId}`);
+      const tasks = services.publishRepo.getTasks(ep.id);
+      const latestMetrics: Record<string, unknown> = {};
+      for (const m of services.publishRepo.metricsForEpisode(ep.id, 500)) {
+        if (!latestMetrics[m.platform]) {
+          latestMetrics[m.platform] = {
+            day: m.day,
+            views: m.views,
+            likes: m.likes,
+            comments: m.comments,
+            favorites: m.favorites,
+            shares: m.shares,
+          };
+        }
+      }
+      const logs = services.publishRepo.recentLogs(ep.id, 20);
+      return text({
+        episode: {
+          id: ep.id,
+          episode: ep.episode,
+          name: ep.name,
+          schedule: ep.schedule,
+          createdAt: ep.createdAt,
+          libraryItemId: ep.libraryItemId,
+        },
+        tasks: tasks.map((t) => ({
+          platform: t.platform,
+          state: t.state,
+          detail: t.detail,
+          url: t.url,
+          publishedAt: t.publishedAt,
+          publishedTitle: t.publishedTitle,
+        })),
+        latestMetrics,
+        recentLogs: logs,
+      });
+    },
+  };
+
+  const publishAccountWorks: AgentTool<any> = {
+    name: "publish_account_works",
+    label: "自有账号历史作品（只读）",
+    description:
+      "只读查询已同步的自有账号历史作品数据（支持 B站/含多账号、抖音、小红书），可按平台、关键词过滤并按时间或播放量排序，用于复盘历史表现与给出创作建议。",
+    parameters: jsonSchema({
+      platform: {
+        type: "string",
+        description: "可选平台或账号标识，如 bilibili、bilibili@小号、douyin、xhs",
+      },
+      query: { type: "string", description: "可选标题关键词过滤" },
+      sort: {
+        type: "string",
+        enum: ["recent", "views"],
+        description: "排序方式：recent（默认，最新发布）或 views（播放量降序）",
+      },
+      limit: { type: "number", description: "返回条数，默认 25，最大 100" },
+    }),
+    execute: async (_id, params) => {
+      const limit = Math.min(Math.max(Number(params.limit ?? 25), 1), 100);
+      const q =
+        typeof params.query === "string"
+          ? params.query.trim().toLowerCase()
+          : "";
+      const rawPlatform =
+        typeof params.platform === "string" && params.platform.trim()
+          ? params.platform.trim()
+          : undefined;
+      let rows = services.publishRepo
+        .accountVideos({ platform: rawPlatform, limit: 500 })
+        .filter((item) => item.active);
+      if (q) {
+        rows = rows.filter((item) => item.title.toLowerCase().includes(q));
+      }
+      if (params.sort === "views") {
+        rows = [...rows].sort((a, b) => (b.views ?? -1) - (a.views ?? -1));
+      }
+      const totalViews = rows.reduce((sum, item) => sum + (item.views ?? 0), 0);
+      return text({
+        totalMatched: rows.length,
+        totalViews,
+        items: rows.slice(0, limit).map((item) => ({
+          id: `${item.platform}:${item.id}`,
+          platform: item.platform,
+          videoId: item.id,
+          title: item.title,
+          url: item.url,
+          publishedAt: item.publishedAt,
+          views: item.views,
+          likes: item.likes,
+          comments: item.comments,
+          favorites: item.favorites,
+          shares: item.shares,
+          collectedAt: item.collectedAt,
+        })),
+      });
+    },
+  };
+
   return [
     personaList,
     personaContext,
@@ -919,5 +1160,10 @@ export function createAgentTools(services: CoreServices): AgentTool<any>[] {
     archiveCalls,
     archiveMedia,
     spendToday,
+    publishOverview,
+    publishEpisodes,
+    publishEpisodeGet,
+    publishAccountWorks,
+    ...createExtendedAgentTools(services, emit),
   ];
 }
