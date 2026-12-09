@@ -7,6 +7,9 @@
 //   ## 四、小红书     **标题：** / **正文：**（正文最后一行是 #话题）
 //   ## 五、抖音       **标题：** / **正文：**
 //   ## 六、视频号     **短标题：** / **描述：**
+//   ## 快手          **标题：** / **正文：**（可选；封面 4:3，其次 3:4）
+//   ## 知乎          **标题：** / **正文：**（可选；封面 16:9，其次 4:3、3:4）
+//   ## 公众号        **标题：** / **摘要：**（可选） / **正文：**（可选；封面 16:9，其次 4:3、3:4）
 //   ## 七、YouTube   **标题：** / **简介：** / **标签：**（逗号分隔）
 //   ## 八、X         整节就是推文
 //   ## 九、Instagram 整节就是配文（链接点不了，话题标签写在末尾）
@@ -157,6 +160,34 @@ if ((section = sec('视频号'))) {
     shortTitle: field(section, '短标题'),
     body: body.body,
     topics: body.topics,
+  };
+}
+if ((section = sec('快手'))) {
+  const body = splitTopics(field(section, '正文') || '');
+  platforms.kuaishou = {
+    covers: pick('4x3', '3x4'),
+    title: field(section, '标题'),
+    body: body.body,
+    topics: body.topics,
+  };
+}
+if ((section = sec('知乎'))) {
+  const body = splitTopics(field(section, '正文') || '');
+  platforms.zhihu = {
+    covers: pick('16x9', '4x3', '3x4'),
+    title: field(section, '标题'),
+    body: body.body,
+    topics: body.topics,
+  };
+}
+if ((section = sec('公众号'))) {
+  const wBody = field(section, '正文') || clean(section);
+  const wDigest = field(section, '摘要');
+  platforms.wechat = {
+    covers: pick('16x9', '4x3', '3x4'),
+    title: field(section, '标题') || title,
+    ...(wDigest ? { digest: wDigest } : {}),
+    body: wBody,
   };
 }
 if ((section = sec('YouTube')))

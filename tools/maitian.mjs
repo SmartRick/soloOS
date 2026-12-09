@@ -12,10 +12,12 @@ const KEY = process.env.MAITIAN_KEY || '';
 
 async function request(method, route, body) {
   const url = new URL(`${BASE}${route}`);
-  if (KEY) url.searchParams.set('key', KEY);
+  const headers = {};
+  if (KEY) headers['x-maitian-key'] = KEY;
+  if (body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(url, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -35,12 +37,19 @@ async function request(method, route, body) {
   return data;
 }
 
+function flag(args, name) {
+  const index = args.indexOf(name);
+  if (index < 0) return false;
+  args.splice(index, 1);
+  return true;
+}
+
 function option(args, name) {
   const index = args.indexOf(name);
   if (index < 0) return null;
   const value = args[index + 1];
   args.splice(index, value && !value.startsWith('--') ? 2 : 1);
-  return value && !value.startsWith('--') ? value : true;
+  return value && !value.startsWith('--') ? value : null;
 }
 
 function list(value) {
@@ -57,8 +66,9 @@ const command = argv.shift();
 const args = [...argv];
 const only = list(option(args, '--only'));
 const skip = list(option(args, '--skip'));
-const force = Boolean(option(args, '--force'));
-const now = Boolean(option(args, '--now'));
+const force = flag(args, '--force');
+const now = flag(args, '--now');
+const sendNotify = flag(args, '--notify');
 const url = option(args, '--url');
 
 try {
@@ -97,13 +107,14 @@ try {
       only.length ? { platforms: only } : {},
     );
   } else if (command === 'metrics') {
+    const payload = skip.length ? { skip } : {};
     result = args[0]
       ? await request(
           'POST',
           `/api/publish/episodes/${encodeURIComponent(args[0])}/metrics`,
-          {},
+          payload,
         )
-      : await request('POST', '/api/publish/metrics', {});
+      : await request('POST', '/api/publish/metrics', payload);
   } else if (command === 'followers') {
     result = await request('POST', '/api/publish/followers', {
       ...(only.length ? { only } : {}),
@@ -126,10 +137,6 @@ try {
     result = await request('POST', '/api/publish/login', {
       ...(only.length ? { platforms: only } : {}),
     });
-  } else if (command === 'site') {
-    result = await request('POST', '/api/publish/site/sync', {});
-  } else if (command === 'sales') {
-    result = await request('POST', '/api/publish/sales/sync', {});
   } else if (command === 'status') {
     result = args[0]
       ? await request(
@@ -137,6 +144,24 @@ try {
           `/api/publish/episodes/${encodeURIComponent(args[0])}`,
         )
       : await request('GET', '/api/publish/episodes');
+  } else if (command === 'review') {
+    if (!args[0]) throw new Error('用法：maitian review <id> [天数] [--notify]');
+    const days = args[1] ? Number(args[1]) : 1;
+    const data = await request(
+      'POST',
+      `/api/publish/reviews/${encodeURIComponent(args[0])}`,
+      { days: Number.isFinite(days) && days > 0 ? Math.round(days) : 1, notify: sendNotify },
+    );
+    result = data?.text ?? data;
+  } else if (command === 'weekly') {
+    const data = await request('POST', '/api/publish/reviews/weekly', {
+      notify: sendNotify,
+    });
+    result = data?.text ?? data;
+  } else if (command === 'notify-test') {
+    result = await request('POST', '/api/publish/notify-test', {
+      ...(args[0] ? { message: args.join(' ') } : {}),
+    });
   } else if (command === 'mark') {
     if (!args[0] || !args[1] || !args[2])
       throw new Error('用法：maitian mark <id> <平台> <状态> [备注] [--url 链接]');
@@ -158,14 +183,15 @@ try {
   run <工程目录> [--only a,b] [--force] [--now]
   submit <id> <平台>              手动补交 X/YouTube/Instagram/Threads
   sync <id> [--only a,b]          取链接、回填状态
-  metrics [id]                   采一期或全部流量
-  followers                      采粉丝
+  metrics [id] [--skip a,b]      采一期或全部流量
+  followers [--only/--skip]      采粉丝
   metrics-accounts [--skip a,b]  采账号作品流量
   metrics-login bilibili@账号     打开该账号的登录页
+  review <id> [天数] [--notify]  查看/推送单期复盘
+  weekly [--notify]              查看/推送周报
+  notify-test [文案]             发送飞书测试通知
   doctor [--only a,b]            查登录
   login [--only a,b]             打开登录页
-  site                           同步普通知识站
-  sales                          同步小鹅通销售
   status [id]                    看状态
   mark <id> <平台> <状态> [备注] [--url 链接]
 

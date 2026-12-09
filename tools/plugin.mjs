@@ -1,26 +1,21 @@
 // 麦田发布助手（各平台填写引擎）在哪：
 //   默认用专用 Chrome 里从 Chrome 应用商店装的那份。Chrome 会自动更新它，麦田每次发布读最新版本的代码。
-//   开发时可用 MAITIAN_PLUGIN_DIR 指向本地插件目录，或 config.json 的 pluginDir。
+//   开发时可用 MAITIAN_PLUGIN_DIR 指向本地插件目录，或在系统设置中配置 pluginDir。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STORE_ID = 'eaaipbilkhibicihiollecmbpneikpnj';
 export const STORE_URL = `https://chromewebstore.google.com/detail/${STORE_ID}`;
 
 function readConfig() {
-  const file =
-    process.env.MAITIAN_CONFIG ||
-    path.resolve(process.cwd(), 'config.json');
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    /* 没有旧配置文件就试新库 */
-  }
-  const database =
-    process.env.MAITIAN_DB ||
-    path.resolve(process.cwd(), 'data', 'maitian.db');
+  const dataDir = process.env.MAITIAN_DATA_DIR
+    ? path.resolve(REPO_ROOT, process.env.MAITIAN_DATA_DIR)
+    : path.join(REPO_ROOT, 'data');
+  const database = process.env.MAITIAN_DB || path.join(dataDir, 'maitian.db');
   try {
     const db = new DatabaseSync(database, { readOnly: true });
     try {
@@ -44,7 +39,7 @@ function profileDir() {
   const raw =
     process.env.MAITIAN_CHROME_PROFILE ||
     config.chromeProfile ||
-    '~/.publish-hub/chrome-profile';
+    '~/publish-hub/chrome-profile';
   return path.resolve(raw.replace(/^~(?=\/|$)/, os.homedir()));
 }
 
@@ -99,10 +94,10 @@ function versionOf(directory) {
 
 // 返回 { source: 'store' | 'local' | null, dir, version }
 export function pluginInfo() {
-  const localDirectory =
-    process.env.MAITIAN_PLUGIN_DIR || config.pluginDir;
+  const forced = process.env.MAITIAN_PLUGIN_DIR;
+  const localDirectory = forced || config.pluginDir;
   const local = usable(localDirectory) ? localDirectory : null;
-  if (config.plugin === 'local')
+  if (forced || config.plugin === 'local')
     return local
       ? { source: 'local', dir: local, version: versionOf(local) }
       : { source: null };
