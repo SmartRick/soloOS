@@ -5,12 +5,13 @@ export const PL_ALL = [
   "douyin",
   "xhs",
   "channels",
+  "kuaishou",
+  "zhihu",
   "wechat",
   "youtube",
   "x",
   "instagram",
   "threads",
-  "zsz",
 ];
 
 export const FANP_ALL = [
@@ -18,6 +19,8 @@ export const FANP_ALL = [
   "douyin",
   "xhs",
   "channels",
+  "kuaishou",
+  "zhihu",
   "wechat",
   "youtube",
   "x",
@@ -30,18 +33,19 @@ export const PN_BASE: Record<string, string> = {
   douyin: "抖音",
   xhs: "小红书",
   channels: "视频号",
+  kuaishou: "快手",
+  zhihu: "知乎",
   wechat: "公众号",
   youtube: "YouTube",
   x: "X",
   instagram: "Instagram",
   threads: "Threads",
-  zsz: "知识站",
 };
 
 export const FAN_WORD: Record<string, string> = {
   youtube: "订阅",
-  zsz: "注册用户",
   channels: "关注者",
+  zhihu: "关注者",
   wechat: "关注者",
 };
 
@@ -79,7 +83,6 @@ export interface BoardModel {
   marks: Record<string, string>;
   fanRows: Array<{ p: string; raw: number | null }>;
   fSum: number;
-  l7: LegacyPublishBoard["site"]["days"];
   epDays: (episodeId: string) => Record<string, Record<string, BoardMetricRow>>;
   now: number;
 }
@@ -164,16 +167,13 @@ export function buildBoard(
       .filter((platform) => platform.disabled)
       .map((platform) => platform.id),
   );
-  if (!data.health.platforms.some((platform) => platform.id === "wechat"))
-    off.add("wechat");
-  const PL = PL_ALL.filter(
-    (platform) =>
-      !off.has(platform) &&
-      ((data.siteOn && !data.siteSalesOnly) || platform !== "zsz"),
-  );
+  for (const optional of ["wechat", "kuaishou", "zhihu"]) {
+    if (!data.health.platforms.some((platform) => platform.id === optional))
+      off.add(optional);
+  }
+  const PL = PL_ALL.filter((platform) => !off.has(platform));
   const FANP = FANP_ALL.filter((platform) => !off.has(platform));
   const PN = { ...PN_BASE };
-  if (data.siteOn && data.siteName) PN.zsz = data.siteName;
 
   const F: Record<string, Record<string, number>> = {};
   for (const row of data.followers) {
@@ -283,7 +283,6 @@ export function buildBoard(
     raw: latest(F, platform),
   })).sort((a, b) => (b.raw ?? -1) - (a.raw ?? -1));
   const fSum = fanRows.reduce((total, row) => total + (row.raw ?? 0), 0);
-  const l7 = data.site.days.slice(-7);
 
   return {
     data,
@@ -308,7 +307,6 @@ export function buildBoard(
     marks,
     fanRows,
     fSum,
-    l7,
     epDays: (episodeId) => byEpisode.get(episodeId) ?? {},
     now,
   };

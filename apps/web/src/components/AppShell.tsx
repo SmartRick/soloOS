@@ -4,7 +4,6 @@ import { usePersona } from "../state/persona";
 import { Button } from "./ui";
 import {
   ListIcon,
-  XIcon,
   CaretUpIcon,
   PencilSimpleIcon,
 } from "@phosphor-icons/react";
@@ -117,10 +116,56 @@ function PersonaSwitcher({ onNew }: { onNew: () => void }) {
   );
 }
 
+function GlobalDataTip() {
+  const tipRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const tip = tipRef.current;
+    if (!tip) return;
+    const onMove = (event: MouseEvent) => {
+      const target = (event.target as Element | null)?.closest?.(
+        "[data-tip]",
+      ) as HTMLElement | SVGElement | null;
+      const text = target?.getAttribute("data-tip") ?? "";
+      if (!target || !text) {
+        tip.style.display = "none";
+        return;
+      }
+      tip.textContent = text;
+      tip.style.display = "block";
+      const rect = tip.getBoundingClientRect();
+      const left = Math.max(
+        8,
+        Math.min(window.innerWidth - rect.width - 8, event.clientX + 14),
+      );
+      const top =
+        event.clientY - rect.height - 14 >= 8
+          ? event.clientY - rect.height - 14
+          : Math.min(window.innerHeight - rect.height - 8, event.clientY + 18);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    };
+    const onLeave = () => {
+      tip.style.display = "none";
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseleave", onLeave);
+    window.addEventListener("scroll", onLeave, true);
+    return () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseleave", onLeave);
+      window.removeEventListener("scroll", onLeave, true);
+    };
+  }, []);
+
+  return <div ref={tipRef} className="ops-tooltip" role="tooltip" />;
+}
+
 export function AppShell({
   page,
   fullHeight = false,
-  operations = false,
+  lockDesktopOnly = false,
+  noPadding = false,
   health,
   onNewPersona,
   onOpenPersona,
@@ -128,13 +173,13 @@ export function AppShell({
 }: {
   page: Page;
   fullHeight?: boolean;
-  operations?: boolean;
+  lockDesktopOnly?: boolean;
+  noPadding?: boolean;
   health: Health | null;
   onNewPersona: () => void;
   onOpenPersona: () => void;
   children: ReactNode;
 }) {
-  const { current } = usePersona();
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -146,6 +191,7 @@ export function AppShell({
       return false;
     }
   });
+
   const toggleNavigation = () => {
     if (window.matchMedia("(max-width: 760px)").matches) {
       setMenuOpen((open) => !open);
@@ -160,10 +206,21 @@ export function AppShell({
       });
     }
   };
+
+  const shellClasses = [
+    "app",
+    "app-intelligence",
+    "app-unified",
+    fullHeight ? "app-full-height" : "",
+    lockDesktopOnly ? "app-lock-desktop" : "",
+    noPadding ? "app-no-padding" : "",
+    collapsed ? "sidebar-is-collapsed" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div
-      className={`app ${fullHeight ? "app-full-height" : ""} ${operations ? "app-operations" : "app-intelligence"} ${!operations && collapsed ? "sidebar-is-collapsed" : ""}`}
-    >
+    <div className={shellClasses}>
       <a
         className="skip-link"
         href="#main-content"
@@ -237,25 +294,14 @@ export function AppShell({
 
       <main className="main" id="main-content" tabIndex={-1}>
         <header className="topbar">
-          {operations ? (
-            <button
-              className="mobile-menu btn btn-ghost"
-              aria-label={menuOpen ? "关闭菜单" : "打开菜单"}
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {menuOpen ? <XIcon size={22} /> : <ListIcon size={22} />}
-            </button>
-          ) : (
-            <button
-              className="sidebar-toggle ui-icon-button"
-              aria-label="切换导航栏"
-              title="展开或收起导航"
-              onClick={toggleNavigation}
-            >
-              <ListIcon size={21} />
-            </button>
-          )}
+          <button
+            className="sidebar-toggle ui-icon-button"
+            aria-label="切换导航栏"
+            title="展开或收起导航"
+            onClick={toggleNavigation}
+          >
+            <ListIcon size={21} />
+          </button>
           <div>
             <h1 className="topbar-title">
               {NAV_ITEMS.find((item) => item.id === page)?.label}
@@ -270,6 +316,7 @@ export function AppShell({
         </header>
         <div className="content">{children}</div>
       </main>
+      <GlobalDataTip />
     </div>
   );
 }

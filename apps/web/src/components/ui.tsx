@@ -115,28 +115,43 @@ export function Stat({
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
+export function RequiredMark() {
+  return (
+    <span className="ui-required-mark" aria-hidden="true">
+      *
+    </span>
+  );
+}
 export function Field({
   label,
   hint,
+  required,
   children,
 }: {
   label: string;
   hint?: string;
+  required?: boolean;
   children: ReactNode;
 }) {
   const generatedId = useId();
   const child = Children.only(children);
-  const control = isValidElement<{ id?: string; "aria-describedby"?: string }>(
-    child,
-  )
+  const control = isValidElement<{
+    id?: string;
+    required?: boolean;
+    "aria-describedby"?: string;
+  }>(child)
     ? child
     : null;
   const id = control?.props.id ?? generatedId;
   const hintId = id + "-hint";
+  const hasTrailingStar = /\s*\*$/.test(label);
+  const cleanLabel = hasTrailingStar ? label.replace(/\s*\*$/, "") : label;
+  const isRequired = Boolean(required ?? (hasTrailingStar || control?.props.required));
   return (
     <ShadcnField className="field">
       <FieldLabel className="field-label" htmlFor={id}>
-        {label}
+        {cleanLabel}
+        {isRequired ? <RequiredMark /> : null}
       </FieldLabel>
       {control
         ? cloneElement(control, {
@@ -176,17 +191,15 @@ export function Select({
 }
 export function Modal({
   title,
-  subtitle,
   children,
   onClose,
 }: {
   title: string;
-  subtitle?: string;
   children: ReactNode;
   onClose: () => void;
 }) {
   return (
-    <Panel title={title} description={subtitle} onClose={onClose} wide>
+    <Panel title={title} onClose={onClose} wide>
       {children}
     </Panel>
   );
@@ -220,6 +233,7 @@ export const PLATFORM_LABELS: Record<string, string> = {
   douyin: "抖音",
   bilibili: "B站",
   kuaishou: "快手",
+  zhihu: "知乎",
   channels: "视频号",
   youtube: "YouTube",
   x: "X",
@@ -231,7 +245,8 @@ export const PLATFORM_COLORS: Record<string, string> = {
   xiaohongshu: "var(--p-xhs)",
   douyin: "var(--p-douyin)",
   bilibili: "var(--p-bilibili)",
-  kuaishou: "#ff4906",
+  kuaishou: "var(--p-kuaishou)",
+  zhihu: "var(--p-zhihu)",
   channels: "var(--p-channels)",
   youtube: "var(--p-youtube)",
   x: "var(--p-x)",

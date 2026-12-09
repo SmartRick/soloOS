@@ -4,138 +4,173 @@ import {
   useMemo,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import type {
+  AgentCard,
+  AgentChoiceCard,
+  AgentMessagePart,
+  AgentReference,
+  AgentRunSnapshot,
   Conversation,
   ConversationMessage,
   ConversationSummary,
 } from "@maitian/shared";
 import {
-  ChatCircleIcon,
-  PlusIcon,
-  TrashIcon,
-  ArrowUpIcon,
-  StopIcon,
-  CopyIcon,
   ArrowClockwiseIcon,
-  SparkleIcon,
-  CheckCircleIcon,
-  CircleNotchIcon,
-  WarningCircleIcon,
-  SidebarSimpleIcon,
+  ArrowUpIcon,
   AtIcon,
+  BrainIcon,
+  CaretRightIcon,
+  ChatCircleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  CheckSquareIcon,
+  CircleNotchIcon,
+  CopyIcon,
+  FileIcon,
   PaperclipIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  SidebarSimpleIcon,
+  SparkleIcon,
+  StopIcon,
+  TrashIcon,
+  WarningCircleIcon,
   XIcon,
-  UsersThreeIcon,
-  NotePencilIcon,
 } from "@phosphor-icons/react";
 import { useLocation, useNavigate } from "react-router";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { toast } from "sonner";
+import { api, PERSONAS_INVALIDATED, request } from "../api";
 import {
-  AssistantRuntimeProvider,
-  ComposerPrimitive,
-  MessagePrimitive,
-  ActionBarPrimitive,
-  ThreadPrimitive,
-  useLocalRuntime,
-  useAui,
-  unstable_useMentionAdapter,
-  AttachmentPrimitive,
-  type AttachmentAdapter,
-  type ChatModelAdapter,
-  type ThreadMessage,
-} from "@assistant-ui/react";
-import { usePersona } from "../state/persona";
+  AgentCardsStack,
+  ChoiceCardGroupView,
+  type AgentCardActions,
+} from "../components/AgentCards";
 import {
-  Button,
-  Empty,
-  Modal,
-  formatNumber,
-  PLATFORM_LABELS,
-} from "../components/ui";
-import { api, request, PERSONAS_INVALIDATED } from "../api";
-import { conversationPath, groupConversations } from "../conversations";
+  AgentPromptEditor,
+  UserMessageWithRefs,
+  type AgentPromptEditorHandle,
+  type PromptPayload,
+} from "../components/AgentPromptEditor";
+import { Button, Empty, Modal } from "../components/ui";
 import { IconButton, SearchBox } from "../components/WorkspaceUi";
-import { stageLabel } from "../components/LibraryEditor";
+import { conversationPath, groupConversations } from "../conversations";
+import { usePersona } from "../state/persona";
 
-function messageText(message: ThreadMessage): string {
-  return message.content
-    .filter(
-      (
-        part,
-      ): part is Extract<(typeof message.content)[number], { type: "text" }> =>
-        part.type === "text",
-    )
-    .map((part) => part.text)
-    .join("\n");
+const TOOL_LABELS: Record<string, string> = {
+  persona_context: "读取画像上下文",
+  persona_list: "读取画像列表",
+  persona_create: "新建创作画像",
+  persona_update: "更新创作画像",
+  account_list: "读取自有账号",
+  account_add: "关联自有账号",
+  account_update: "更新自有账号",
+  benchmark_list: "查询对标账号",
+  benchmark_sync: "同步对标账号",
+  benchmark_add: "添加对标账号",
+  benchmark_update: "更新对标账号",
+  posts_list: "检索对标内容",
+  content_get: "读取内容详情",
+  content_import: "从链接导入",
+  content_analysis: "读取转写拆解",
+  content_transcribe: "发起转写拆解",
+  recommendations_list: "读取每日推荐",
+  discover_run: "采集与推荐",
+  library_save: "加入内容库",
+  library_list: "读取内容库",
+  library_search: "全文检索内容库",
+  library_get: "读取稿件详情",
+  library_create: "新建内容库稿件",
+  library_propose: "提交改稿建议",
+  library_update: "更新内容库稿件",
+  library_archive: "归档内容库条目",
+  folder_list: "读取文件夹",
+  folder_create: "新建文件夹",
+  folder_delete: "删除文件夹",
+  job_list: "读取任务列表",
+  job_get: "读取任务详情",
+  job_cancel: "取消任务",
+  job_retry: "重试任务",
+  job_discover: "排队采集",
+  job_import: "排队导入",
+  insights_search: "检索历史洞察",
+  insight_write: "保存创作洞察",
+  insight_update: "更新创作洞察",
+  insight_delete: "删除创作洞察",
+  archive_calls: "读取调用记录",
+  archive_media: "查询媒体存档",
+  spend_today: "读取今日花费",
+  publish_overview: "读取发布总览",
+  publish_episodes: "读取发布期数",
+  publish_episode_get: "读取发布详情",
+  publish_account_works: "读取历史账号作品",
+  publish_followers: "查询粉丝趋势",
+  own_baseline_summary: "计算自有作品基线",
+  calendar_list: "查看发布日历",
+  schedule_create: "新建发布排期",
+  schedule_update: "调整发布排期",
+  schedule_config_get: "读取定时配置",
+  persona_schedule_update: "更新定时配置",
+  ui_ask_choices: "生成交互选择卡",
+  ui_present_cards: "生成内容卡片",
+  ui_present_link_analysis: "生成链接拆解卡",
+};
+
+const WELCOME_SUGGESTIONS = [
+  {
+    label: "对话式新建 / 完善创作画像",
+    text: "我想通过对话新建一个创作画像，请分步用选项卡片问我几个关键问题，最后给我摘要确认后再创建。",
+  },
+  {
+    label: "查查我内容库里之前记过什么",
+    text: "帮我检索内容库，列出我最近记录的笔记与核心想法卡片。",
+  },
+  {
+    label: "基于我的画像推荐对标账号",
+    text: "基于当前画像的定位和目标粉丝区间，给我推荐最值得学习的对标账号，并用卡片展示推荐理由。",
+  },
+  {
+    label: "查看本月发布日历并安排排期",
+    text: "帮我查看本月的发布日历排期与空档期，给出下一次更新的排期建议。",
+  },
+  {
+    label: "复盘我历史作品的表现基线",
+    text: "读取我已同步的历史账号作品基线和 Top 作品，总结哪些选题表现最好、接下来该怎么拍。",
+  },
+  {
+    label: "拆解一条爆款视频链接",
+    text: "请先告诉我怎么发链接给你，接下来我会贴一条视频/图文链接让你分析文案结构、为什么火以及对比我方历史作品。",
+  },
+];
+
+interface PendingAttachment {
+  id: string;
+  file: File;
+  kind: "image" | "file";
+  previewUrl?: string;
 }
 
 function parseSseChunk(chunk: string): { event: string; data: string } | null {
   let event = "message";
   const data: string[] = [];
   for (const line of chunk.split(/\r?\n/)) {
+    if (line.startsWith(":")) continue;
     if (line.startsWith("event:")) event = line.slice(6).trim();
     else if (line.startsWith("data:")) data.push(line.slice(5).trim());
   }
   return data.length ? { event, data: data.join("\n") } : null;
 }
 
-type AgentReference = {
-  type: "benchmark" | "library" | "post";
-  id: string;
-  label: string;
-};
-
-function messageImages(message: ThreadMessage): string[] {
-  const parts = [
-    ...message.content,
-    ...(message.role === "user"
-      ? message.attachments.flatMap((attachment) => attachment.content)
-      : []),
-  ];
-  return parts.flatMap((part) =>
-    part.type === "image" && typeof part.image === "string"
-      ? [part.image]
-      : [],
-  );
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function storedMessage(message: ConversationMessage) {
-  const { images, ...rest } = message;
-  const attachments = images?.length
-    ? images.map((image, index) => {
-        const mime = image.startsWith("data:image/png")
-          ? "image/png"
-          : image.startsWith("data:image/webp")
-            ? "image/webp"
-            : "image/jpeg";
-        return {
-          id: `${message.id}-image-${index}`,
-          type: "image" as const,
-          name: `附件 ${index + 1}`,
-          contentType: mime,
-          status: { type: "complete" as const },
-          content: [{ type: "image" as const, image }],
-        };
-      })
-    : undefined;
-  return {
-    ...rest,
-    createdAt: new Date(message.createdAt),
-    attachments,
-  };
-}
-
-function compressImage(file: File, signal?: AbortSignal): Promise<string> {
+function compressImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const abort = () => reject(new DOMException("Aborted", "AbortError"));
-    signal?.addEventListener("abort", abort, { once: true });
     void createImageBitmap(file)
       .then((bitmap) => {
         const scale = Math.min(
@@ -151,185 +186,36 @@ function compressImage(file: File, signal?: AbortSignal): Promise<string> {
         bitmap.close();
         resolve(canvas.toDataURL("image/jpeg", 0.86));
       })
-      .catch(reject)
-      .finally(() => signal?.removeEventListener("abort", abort));
+      .catch(reject);
   });
 }
 
-class CompressedImageAttachmentAdapter implements AttachmentAdapter {
-  accept = "image/png,image/jpeg,image/webp";
-
-  constructor(
-    private readonly personaId: string,
-    private readonly conversationId: string,
-  ) {}
-
-  async add({ file }: { file: File }) {
-    return {
-      id: crypto.randomUUID(),
-      type: "image" as const,
-      name: file.name,
-      contentType: file.type,
-      file,
-      status: { type: "requires-action" as const, reason: "composer-send" as const },
-    };
-  }
-
-  async remove() {}
-
-  async send(
-    attachment: Parameters<AttachmentAdapter["send"]>[0],
-    options?: { signal?: AbortSignal },
-  ) {
-    const image = await compressImage(attachment.file, options?.signal);
-    const response = await fetch(
-      `/api/personas/${encodeURIComponent(this.personaId)}/conversations/${encodeURIComponent(this.conversationId)}/attachments`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          dataUrl: image,
-          name: attachment.name,
-        }),
-        signal: options?.signal,
-      },
-    );
-    if (!response.ok) {
-      let message = `附件上传失败：HTTP ${response.status}`;
-      try {
-        const detail = (await response.json()) as { message?: string };
-        if (detail.message) message = detail.message;
-      } catch {
-        // Keep the HTTP status message.
-      }
-      throw new Error(message);
-    }
-    const stored = (await response.json()) as { url: string };
-    return {
-      ...attachment,
-      status: { type: "complete" as const },
-      content: [
-        { type: "image" as const, image: stored.url, filename: attachment.name },
-      ],
-    };
-  }
-}
-
-const mentionFormatter = {
-  serialize(item: { label: string }) {
-    return `@${item.label} `;
-  },
-  parse(text: string) {
-    return [{ kind: "text" as const, text }];
-  },
-};
-
-type ToolStep = {
-  name: string;
-  phase: "start" | "end" | "reset";
-  isError?: boolean;
-};
-function createAdapter(
+async function uploadImageAttachment(
   personaId: string,
-  onTool: (step: ToolStep) => void,
-  options: {
-    getReferences: () => AgentReference[];
-    contentId?: number;
-    onConsumed: () => void;
-  },
-): ChatModelAdapter {
-  return {
-    async *run({ messages, abortSignal }) {
-      onTool({ name: "", phase: "reset" });
-      const current = messages.filter(
-        (message) =>
-          message.role === "user" || message.role === "assistant",
-      );
-      const lastUser = current.map((message) => message.role).lastIndexOf("user");
-      const payload = {
-        personaId,
-        contentId: options.contentId,
-        messages: current.map((message, index) => ({
-          role: message.role as "user" | "assistant",
-          content: messageText(message),
-          images:
-            index === lastUser && message.role === "user"
-              ? messageImages(message)
-              : undefined,
-          references:
-            index === lastUser && message.role === "user"
-              ? options.getReferences()
-              : undefined,
-        })),
-      };
-      options.onConsumed();
-      const response = await fetch("/api/agent/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: abortSignal,
-      });
-      if (!response.ok) {
-        let message = `Agent 请求失败：HTTP ${response.status}`;
-        try {
-          const body = (await response.json()) as { message?: string };
-          if (body.message) message = body.message;
-          if (response.status === 404 && /persona not found/i.test(message)) {
-            window.dispatchEvent(
-              new CustomEvent(PERSONAS_INVALIDATED, { detail: { personaId } }),
-            );
-            message = "正在更新画像，请稍候。";
-          }
-        } catch {
-          // ignore
-        }
-        throw new Error(message);
-      }
-      if (!response.body) throw new Error("Agent 没有返回流");
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let text = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index = buffer.indexOf("\n\n");
-        while (index >= 0) {
-          const chunk = buffer.slice(0, index);
-          buffer = buffer.slice(index + 2);
-          const parsed = parseSseChunk(chunk);
-          if (parsed) {
-            const data = JSON.parse(parsed.data) as {
-              text?: string;
-              message?: string;
-              name?: string;
-              phase?: "start" | "end";
-              isError?: boolean;
-            };
-            if (parsed.event === "text" && data.text) {
-              text = data.text;
-              yield { content: [{ type: "text" as const, text }] };
-            } else if (parsed.event === "error") {
-              throw new Error(data.message ?? "Agent 执行失败");
-            } else if (parsed.event === "tool" && data.name && data.phase) {
-              onTool({
-                name: data.name,
-                phase: data.phase,
-                isError: data.isError,
-              });
-            } else if (parsed.event === "done" && data.text && !text) {
-              text = data.text;
-              yield { content: [{ type: "text" as const, text }] };
-            }
-          }
-          index = buffer.indexOf("\n\n");
-        }
-      }
+  conversationId: string,
+  file: File,
+): Promise<string> {
+  const dataUrl = await compressImage(file);
+  const response = await fetch(
+    `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/attachments`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dataUrl, name: file.name }),
     },
-  };
+  );
+  if (!response.ok) {
+    let message = `附件上传失败：HTTP ${response.status}`;
+    try {
+      const detail = (await response.json()) as { message?: string };
+      if (detail.message) message = detail.message;
+    } catch {
+      // keep status text
+    }
+    throw new Error(message);
+  }
+  const stored = (await response.json()) as { url: string };
+  return stored.url;
 }
 
 function MarkdownText({ text }: { text: string }) {
@@ -350,268 +236,936 @@ function MarkdownText({ text }: { text: string }) {
     </div>
   );
 }
-function ChatMessage() {
+
+function ThinkingBlock({
+  text,
+  done,
+}: {
+  text: string;
+  done?: boolean;
+}) {
+  const isStreaming = !done;
+  const [open, setOpen] = useState(isStreaming);
+  useEffect(() => {
+    if (isStreaming) setOpen(true);
+    else setOpen(false);
+  }, [isStreaming]);
+
+  const charCount = text.trim().length;
   return (
-    <MessagePrimitive.Root className="aui-message">
-      <MessagePrimitive.If user>
-        <div className="aui-message-bubble aui-user">
-          <MessagePrimitive.Parts />
-          <MessagePrimitive.Attachments>
-            {({ attachment }) =>
-              attachment.type === "image" ? (
-                <div className="agent-message-attachments">
-                  <StoredAttachmentImage attachment={attachment} />
-                </div>
-              ) : null
-            }
-          </MessagePrimitive.Attachments>
-        </div>
-      </MessagePrimitive.If>
-      <MessagePrimitive.Error>
-        <span role="alert" className="agent-save-error">
-          回答未完成，请重新发送。
+    <details
+      className={`agent-thinking${isStreaming ? " is-streaming" : ""}`}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="agent-thinking-summary">
+        {isStreaming ? (
+          <CircleNotchIcon size={14} className="is-spinning" />
+        ) : (
+          <BrainIcon size={14} weight="duotone" />
+        )}
+        <span>
+          {isStreaming ? "正在深度思考…" : `思考过程（${charCount} 字）`}
         </span>
-      </MessagePrimitive.Error>
-      <MessagePrimitive.If assistant>
-        <div className="agent-message-avatar">
-          <img src="/brand/maitian.png" alt="麦田 Agent" />
-        </div>
-        <div className="aui-message-bubble aui-assistant">
-          <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
-          <ActionBarPrimitive.Root className="agent-message-actions">
-            <ActionBarPrimitive.Copy
-              className="ui-icon-button"
-              aria-label="复制回答"
-              title="复制回答"
-            >
-              <CopyIcon size={15} />
-            </ActionBarPrimitive.Copy>
-            <ActionBarPrimitive.Reload
-              className="ui-icon-button"
-              aria-label="重新生成"
-              title="重新生成"
-            >
-              <ArrowClockwiseIcon size={15} />
-            </ActionBarPrimitive.Reload>
-          </ActionBarPrimitive.Root>
-        </div>
-      </MessagePrimitive.If>
-    </MessagePrimitive.Root>
+        <CaretRightIcon size={12} className="agent-thinking-caret" />
+      </summary>
+      {text ? <div className="agent-thinking-body">{text}</div> : null}
+    </details>
   );
 }
 
-function AttachmentPreview({
-  file,
-  name,
-}: {
-  file: File;
-  name: string;
-}) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    const value = URL.createObjectURL(file);
-    setUrl(value);
-    return () => URL.revokeObjectURL(value);
-  }, [file]);
-  return url ? <img src={url} alt={name} /> : null;
+type ToolPart = Extract<AgentMessagePart, { type: "tool" }>;
+
+function ToolChainBlock({ steps }: { steps: ToolPart[] }) {
+  return (
+    <div className="agent-tool-chain" role="region" aria-label="工具调用链路">
+      {steps.map((step, index) => {
+        const label = TOOL_LABELS[step.name] || step.name;
+        const isStart = step.phase === "start";
+        return (
+          <div
+            key={`${step.callId}-${index}`}
+            className={`agent-tool-node${isStart ? " is-running" : step.isError ? " is-error" : " is-done"}`}
+          >
+            <span className="agent-tool-node-dot" aria-hidden="true">
+              {isStart ? (
+                <CircleNotchIcon size={13} className="is-spinning" />
+              ) : step.isError ? (
+                <WarningCircleIcon size={13} weight="fill" />
+              ) : (
+                <CheckCircleIcon size={13} weight="fill" />
+              )}
+            </span>
+            <span className="agent-tool-node-label">{label}</span>
+            {step.argsSummary ? (
+              <span className="agent-tool-node-args" title={step.argsSummary}>
+                {step.argsSummary}
+              </span>
+            ) : null}
+            <span className="agent-tool-node-state">
+              {isStart ? "执行中" : step.isError ? "异常" : "完成"}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
-function StoredAttachmentImage({
-  attachment,
+type GroupedBlock =
+  | { kind: "thinking"; text: string; done?: boolean }
+  | { kind: "tools"; steps: ToolPart[] }
+  | { kind: "text"; text: string }
+  | { kind: "card"; card: AgentCard };
+
+function groupMessageParts(parts: AgentMessagePart[]): GroupedBlock[] {
+  const blocks: GroupedBlock[] = [];
+  for (const part of parts) {
+    if (part.type === "tool") {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "tools") {
+        prev.steps.push(part);
+      } else {
+        blocks.push({ kind: "tools", steps: [part] });
+      }
+    } else if (part.type === "thinking") {
+      blocks.push({ kind: "thinking", text: part.text, done: part.done });
+    } else if (part.type === "text") {
+      if (!part.text) continue;
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "text") {
+        prev.text += part.text;
+      } else {
+        blocks.push({ kind: "text", text: part.text });
+      }
+    } else if (part.type === "card") {
+      blocks.push({ kind: "card", card: part.card });
+    }
+  }
+  return blocks;
+}
+
+function AssistantMessageView({
+  message,
+  isLastAssistant,
+  isRunning,
+  errorText,
+  actions,
+  onRegenerate,
 }: {
-  attachment: {
-    name: string;
-    file?: File;
-    content?: ReadonlyArray<{ type: string; image?: string }>;
+  message: ConversationMessage;
+  isLastAssistant: boolean;
+  isRunning: boolean;
+  errorText?: string;
+  actions: AgentCardActions;
+  onRegenerate: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const parts = message.parts ?? [];
+  const hasParts = parts.length > 0;
+  // Lift all choice cards from the entire assistant turn so multiple ui_ask_choices calls
+  // always merge into ONE unified multi-question card with a single bottom submit button.
+  const { nonChoiceParts, turnChoiceCards, extraNonChoiceCards } = useMemo(() => {
+    const seenChoiceIds = new Set<string>();
+    const choices: AgentChoiceCard[] = [];
+    const seenNonChoiceIds = new Set<string>();
+    const keptParts: AgentMessagePart[] = [];
+
+    for (const part of parts) {
+      if (part.type === "card") {
+        if (part.card.type === "choice") {
+          if (!seenChoiceIds.has(part.card.id)) {
+            seenChoiceIds.add(part.card.id);
+            choices.push(part.card);
+          }
+          continue;
+        }
+        seenNonChoiceIds.add(part.card.id);
+      }
+      keptParts.push(part);
+    }
+
+    const extraNonChoices: AgentCard[] = [];
+    for (const card of message.cards ?? []) {
+      if (card.type === "choice") {
+        if (!seenChoiceIds.has(card.id)) {
+          seenChoiceIds.add(card.id);
+          choices.push(card);
+        }
+      } else if (!seenNonChoiceIds.has(card.id)) {
+        seenNonChoiceIds.add(card.id);
+        extraNonChoices.push(card);
+      }
+    }
+
+    return {
+      nonChoiceParts: keptParts,
+      turnChoiceCards: choices,
+      extraNonChoiceCards: extraNonChoices,
+    };
+  }, [parts, message.cards]);
+
+  const blocks = useMemo(
+    () => (hasParts ? groupMessageParts(nonChoiceParts) : []),
+    [hasParts, nonChoiceParts],
+  );
+  const isThisRunning = message.status === "running" || (isLastAssistant && isRunning);
+
+  const copyText = () => {
+    const content = message.content.trim();
+    if (!content) return;
+    void navigator.clipboard.writeText(content).then(() => {
+      setCopied(true);
+      toast.success("已复制回答内容");
+      window.setTimeout(() => setCopied(false), 1600);
+    });
   };
-}) {
-  if (attachment.file)
-    return (
-      <AttachmentPreview file={attachment.file} name={attachment.name} />
-    );
-  const image = attachment.content?.find(
-    (part) => part.type === "image" && typeof part.image === "string",
-  )?.image;
-  return image ? <img src={image} alt={attachment.name} /> : null;
+
+  return (
+    <div className="aui-message">
+      <div className="agent-message-avatar">
+        <img src="/brand/maitian.png" alt="麦田 Agent" />
+      </div>
+      <div className="aui-message-bubble aui-assistant agent-assistant-stream">
+        {hasParts ? (
+          <div className="agent-timeline">
+            {blocks.map((block, index) => {
+              if (block.kind === "thinking") {
+                return (
+                  <ThinkingBlock
+                    key={`th-${index}`}
+                    text={block.text}
+                    done={block.done ?? !isThisRunning}
+                  />
+                );
+              }
+              if (block.kind === "tools") {
+                return <ToolChainBlock key={`tl-${index}`} steps={block.steps} />;
+              }
+              if (block.kind === "card") {
+                return (
+                  <AgentCardsStack
+                    key={`cd-${block.card.id}`}
+                    cards={[block.card]}
+                    actions={actions}
+                  />
+                );
+              }
+              return <MarkdownText key={`tx-${index}`} text={block.text} />;
+            })}
+          </div>
+        ) : message.content ? (
+          <MarkdownText text={message.content} />
+        ) : null}
+
+        {extraNonChoiceCards.length ? (
+          <AgentCardsStack cards={extraNonChoiceCards} actions={actions} />
+        ) : null}
+
+        {turnChoiceCards.length ? (
+          <div className="ac-stack">
+            <ChoiceCardGroupView cards={turnChoiceCards} actions={actions} />
+          </div>
+        ) : null}
+
+        {isThisRunning && !blocks.length && !turnChoiceCards.length && !message.content ? (
+          <div className="agent-waiting-pill">
+            <CircleNotchIcon size={14} className="is-spinning" />
+            <span>正在理解问题并准备响应…</span>
+          </div>
+        ) : null}
+
+        {message.status === "cancelled" ? (
+          <div className="agent-status-note">已停止生成（已保留当前内容）</div>
+        ) : null}
+
+        {message.status === "error" || (isLastAssistant && errorText) ? (
+          <div className="agent-status-note is-err" role="alert">
+            <WarningCircleIcon size={14} weight="fill" />
+            <span>{errorText || "回答未完成，请点击重新生成。"}</span>
+          </div>
+        ) : null}
+
+        {!isThisRunning ? (
+          <div className="agent-message-actions">
+            {message.content.trim() ? (
+              <button
+                type="button"
+                className="ui-icon-button"
+                aria-label="复制回答"
+                title="复制回答"
+                onClick={copyText}
+              >
+                {copied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
+              </button>
+            ) : null}
+            {isLastAssistant ? (
+              <button
+                type="button"
+                className="ui-icon-button"
+                aria-label="重新生成"
+                title="重新生成"
+                onClick={onRegenerate}
+              >
+                <ArrowClockwiseIcon size={15} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
-function AgentComposer({
+function mergeRunSnapshotIntoMessages(
+  messages: ConversationMessage[],
+  run: AgentRunSnapshot,
+): ConversationMessage[] {
+  const exists = messages.some((msg) => msg.id === run.assistantMessageId);
+  const patched: ConversationMessage = {
+    id: run.assistantMessageId,
+    role: "assistant",
+    content: run.text,
+    parts: run.parts,
+    ...(run.cards.length ? { cards: run.cards } : {}),
+    status: run.status,
+    createdAt: run.startedAt,
+  };
+  if (exists) {
+    return messages.map((msg) =>
+      msg.id === run.assistantMessageId ? { ...msg, ...patched } : msg,
+    );
+  }
+  return [...messages, patched];
+}
+
+function ChatThread({
   personaId,
-  references,
-  onAddReference,
-  onRemoveReference,
+  conversation,
+  contentId,
+  initialPrompt,
+  autoSendPrompt,
+  onConversationUpdated,
+  onRunningChange,
 }: {
   personaId: string;
-  references: AgentReference[];
-  onAddReference: (reference: AgentReference) => void;
-  onRemoveReference: (reference: AgentReference) => void;
+  conversation: Conversation;
+  contentId?: number;
+  initialPrompt?: string;
+  autoSendPrompt?: string;
+  onConversationUpdated: (summary: ConversationSummary) => void;
+  onRunningChange: (conversationId: string, running: boolean) => void;
 }) {
-  const [benchmarks, setBenchmarks] = useState<
-    Array<{ id: number; name: string; platform: string; followers: number | null; postCount: number }>
-  >([]);
-  const [library, setLibrary] = useState<
-    Array<{ id: number; title: string; status: string; revision: number }>
-  >([]);
+  const { select: selectPersona, reload: reloadPersonas } = usePersona();
+  const [messages, setMessages] = useState<ConversationMessage[]>(
+    conversation.messages,
+  );
+  const [isRunning, setIsRunning] = useState(
+    conversation.messages.some(
+      (msg) => msg.role === "assistant" && msg.status === "running",
+    ),
+  );
+  const [runError, setRunError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [hasContent, setHasContent] = useState(false);
+  const [refCount, setRefCount] = useState(0);
+
+  const editorRef = useRef<AgentPromptEditorHandle | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const autoSentRef = useRef(false);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+
+  // Cleanup preview object URLs on unmount only
+  useEffect(() => {
+    return () => {
+      for (const att of attachmentsRef.current) {
+        if (att.previewUrl) URL.revokeObjectURL(att.previewUrl);
+      }
+    };
+  }, []);
+
+  const scrollToBottom = useCallback((force = false) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    if (force || stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom(false);
+  }, [messages, scrollToBottom]);
+
+  const refreshSummary = useCallback(async () => {
+    try {
+      const latest = await request<Conversation>(
+        conversationPath(personaId, conversation.id),
+      );
+      setMessages(latest.messages);
+      onConversationUpdated(latest);
+    } catch {
+      // Ignore transient refresh failure
+    }
+  }, [personaId, conversation.id, onConversationUpdated]);
+
+  const attachToStream = useCallback(
+    (initialSnap?: AgentRunSnapshot) => {
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
+      if (initialSnap) {
+        setMessages((prev) => mergeRunSnapshotIntoMessages(prev, initialSnap));
+        const running = initialSnap.status === "running";
+        setIsRunning(running);
+        onRunningChange(conversation.id, running);
+        if (!running) {
+          if (initialSnap.error) setRunError(initialSnap.error);
+          return;
+        }
+      } else {
+        setIsRunning(true);
+        onRunningChange(conversation.id, true);
+      }
+
+      void (async () => {
+        try {
+          const url = `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversation.id)}/runs/stream`;
+          const response = await fetch(url, { signal: controller.signal });
+          if (!response.ok || !response.body) {
+            throw new Error(`连接实时状态失败：HTTP ${response.status}`);
+          }
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx = buffer.indexOf("\n\n");
+            while (idx >= 0) {
+              const rawChunk = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              const parsed = parseSseChunk(rawChunk);
+              if (parsed) {
+                const payload = JSON.parse(parsed.data) as {
+                  run?: AgentRunSnapshot;
+                  event?: string;
+                  personaId?: string;
+                  message?: string;
+                };
+                if (parsed.event === "snapshot" && payload.run) {
+                  setMessages((prev) =>
+                    mergeRunSnapshotIntoMessages(prev, payload.run!),
+                  );
+                } else if (parsed.event === "meta" && payload.event) {
+                  if (payload.event === "personas_changed") {
+                    window.dispatchEvent(
+                      new CustomEvent(PERSONAS_INVALIDATED, {
+                        detail: { personaId: payload.personaId ?? personaId },
+                      }),
+                    );
+                  }
+                } else if (
+                  (parsed.event === "done" ||
+                    parsed.event === "cancelled" ||
+                    parsed.event === "error") &&
+                  payload.run
+                ) {
+                  setMessages((prev) =>
+                    mergeRunSnapshotIntoMessages(prev, payload.run!),
+                  );
+                  setIsRunning(false);
+                  onRunningChange(conversation.id, false);
+                  if (parsed.event === "error") {
+                    const errMsg =
+                      payload.message || payload.run.error || "Agent 执行失败";
+                    setRunError(errMsg);
+                    toast.error(errMsg);
+                  }
+                  void refreshSummary();
+                } else if (parsed.event === "idle") {
+                  setIsRunning(false);
+                  onRunningChange(conversation.id, false);
+                  void refreshSummary();
+                }
+              }
+              idx = buffer.indexOf("\n\n");
+            }
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          // 断网重连：拉取后端最新状态确认是否仍在运行
+          try {
+            const active = await api.activeConversationRun(
+              personaId,
+              conversation.id,
+            );
+            if (active.run && active.run.status === "running") {
+              attachToStream(active.run);
+              return;
+            }
+            if (active.run) {
+              setMessages((prev) =>
+                mergeRunSnapshotIntoMessages(prev, active.run!),
+              );
+            }
+          } catch {
+            // ignore
+          }
+          setIsRunning(false);
+          onRunningChange(conversation.id, false);
+          if (err instanceof Error && err.message) {
+            setRunError(err.message);
+          }
+        }
+      })();
+    },
+    [personaId, conversation.id, onRunningChange, refreshSummary],
+  );
+
+  // 挂载/刷新/切回会话时，自动向后端询问是否有运行中（或刚完成）的任务并续接流！
   useEffect(() => {
     let active = true;
-    void Promise.all([api.benchmarks(personaId), api.library(personaId)])
-      .then(([accounts, contents]) => {
+    void api
+      .activeConversationRun(personaId, conversation.id)
+      .then((res) => {
         if (!active) return;
-        setBenchmarks(accounts.items);
-        setLibrary(contents.items.filter((item) => item.status !== "archived"));
+        if (res.run) {
+          attachToStream(res.run);
+        } else {
+          setIsRunning(false);
+          onRunningChange(conversation.id, false);
+        }
       })
       .catch(() => {
-        // Mentions still work for whatever is already loaded.
+        if (active) setIsRunning(false);
       });
     return () => {
       active = false;
+      // 仅断开前端 SSE 订阅，绝不取消后端正在跑的任务！
+      streamAbortRef.current?.abort();
     };
-  }, [personaId]);
-  const aui = useAui();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const mention = unstable_useMentionAdapter({
-    items: [
-      ...benchmarks.map((item) => ({
-        id: `benchmark:${item.id}`,
-        type: "benchmark",
-        label: item.name,
-        description: `${PLATFORM_LABELS[item.platform] ?? item.platform} · ${formatNumber(item.followers)} 粉丝 · ${item.postCount} 条作品`,
-        icon: "benchmark",
-      })),
-      ...library.map((item) => ({
-        id: `library:${item.id}`,
-        type: "library",
-        label: item.title || `内容 ${item.id}`,
-        description: `${stageLabel(item.status)} · r${item.revision}`,
-        icon: "library",
-      })),
+  }, [personaId, conversation.id, attachToStream, onRunningChange]);
+
+  useEffect(() => {
+    if (initialPrompt) {
+      editorRef.current?.setPlainText(initialPrompt);
+      setHasContent(Boolean(initialPrompt.trim()));
+    }
+  }, [initialPrompt]);
+
+  const sendMessage = useCallback(
+    async (
+      rawText: string,
+      references: AgentReference[] = [],
+      filesToUpload: PendingAttachment[] = [],
+    ) => {
+      const text = rawText.trim();
+      if (!text || isRunning || submitting) return;
+      setSubmitting(true);
+      setRunError("");
+      stickToBottomRef.current = true;
+      try {
+        const uploadedImages: string[] = [];
+        for (const att of filesToUpload) {
+          if (att.kind === "image") {
+            uploadedImages.push(
+              await uploadImageAttachment(personaId, conversation.id, att.file),
+            );
+          }
+        }
+        const started = await api.startConversationRun(
+          personaId,
+          conversation.id,
+          {
+            content: text,
+            images: uploadedImages.length ? uploadedImages : undefined,
+            references: references.length ? references : undefined,
+            contentId,
+          },
+        );
+        setMessages(started.conversation.messages);
+        onConversationUpdated(started.conversation);
+        scrollToBottom(true);
+        attachToStream(started.run);
+      } catch (reason) {
+        const msg = reason instanceof Error ? reason.message : String(reason);
+        setRunError(msg);
+        toast.error(msg);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      personaId,
+      conversation.id,
+      contentId,
+      isRunning,
+      submitting,
+      onConversationUpdated,
+      scrollToBottom,
+      attachToStream,
     ],
-    iconMap: { benchmark: UsersThreeIcon, library: NotePencilIcon },
-    fallbackIcon: NotePencilIcon,
-    onInserted: (item) => {
-      const [type, ...rest] = item.id.split(":");
-      if (type !== "benchmark" && type !== "library") return;
-      onAddReference({
-        type,
-        id: rest.join(":"),
-        label: item.label,
+  );
+
+  const regenerateLast = useCallback(async () => {
+    if (isRunning || submitting) return;
+    setSubmitting(true);
+    setRunError("");
+    stickToBottomRef.current = true;
+    try {
+      const started = await api.startConversationRun(
+        personaId,
+        conversation.id,
+        { regenerate: true, contentId },
+      );
+      setMessages(started.conversation.messages);
+      onConversationUpdated(started.conversation);
+      scrollToBottom(true);
+      attachToStream(started.run);
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      setRunError(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  }, [
+    personaId,
+    conversation.id,
+    contentId,
+    isRunning,
+    submitting,
+    onConversationUpdated,
+    scrollToBottom,
+    attachToStream,
+  ]);
+
+  const stopRun = useCallback(async () => {
+    try {
+      await api.cancelConversationRun(personaId, conversation.id);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "停止失败");
+    }
+  }, [personaId, conversation.id]);
+
+  // 自动发起模式（如 AI 对话建/改画像入口）
+  useEffect(() => {
+    if (
+      autoSendPrompt &&
+      !autoSentRef.current &&
+      conversation.messages.length === 0
+    ) {
+      autoSentRef.current = true;
+      void sendMessage(autoSendPrompt);
+    }
+  }, [autoSendPrompt, conversation.messages.length, sendMessage]);
+
+  const addFiles = useCallback((files: File[]) => {
+    const next: PendingAttachment[] = [];
+    for (const file of files) {
+      if (attachmentsRef.current.length + next.length >= 6) {
+        toast.info("单次最多添加 6 个附件");
+        break;
+      }
+      const isImage = /^image\/(png|jpe?g|webp)$/i.test(file.type);
+      if (!isImage) {
+        toast.info(`当前仅支持上传 PNG/JPG/WebP 图片（已忽略：${file.name}）`);
+        continue;
+      }
+      next.push({
+        id: crypto.randomUUID(),
+        file,
+        kind: "image",
+        previewUrl: URL.createObjectURL(file),
+      });
+    }
+    if (next.length) {
+      setAttachments((prev) => [...prev, ...next]);
+    }
+  }, []);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => {
+      const hit = prev.find((a) => a.id === id);
+      if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
+  }, []);
+
+  const handleSubmitPayload = useCallback(
+    (payload: PromptPayload) => {
+      if (isRunning || submitting) return;
+      const text = payload.text.trim();
+      if (!text) return;
+      const currentFiles = [...attachmentsRef.current];
+      editorRef.current?.clear();
+      setHasContent(false);
+      setRefCount(0);
+      setAttachments([]);
+      void sendMessage(text, payload.references, currentFiles).finally(() => {
+        for (const att of currentFiles) {
+          if (att.previewUrl) URL.revokeObjectURL(att.previewUrl);
+        }
       });
     },
-  });
+    [isRunning, submitting, sendMessage],
+  );
+
+  const handleEditorChange = useCallback((payload: PromptPayload) => {
+    setHasContent(payload.text.trim().length > 0);
+    setRefCount(payload.references.length);
+  }, []);
+
+  const cardActions = useMemo<AgentCardActions>(
+    () => ({
+      disabled: isRunning || submitting,
+      onAnswerChoices: (answers, replyText) => {
+        if (isRunning || submitting || !answers.length) return;
+        const answeredAt = new Date().toISOString();
+        const stamped = answers.map((item) => ({
+          cardId: item.cardId,
+          selectedIds: item.selectedIds,
+          selectedLabels: item.selectedLabels,
+          ...(item.customText ? { customText: item.customText } : {}),
+          answeredAt,
+        }));
+        const byId = new Map(
+          stamped.map((item) => [
+            item.cardId,
+            {
+              selectedIds: item.selectedIds,
+              selectedLabels: item.selectedLabels,
+              ...(item.customText ? { customText: item.customText } : {}),
+              answeredAt: item.answeredAt,
+            },
+          ]),
+        );
+        const patchCard = (card: AgentCard): AgentCard => {
+          if (card.type !== "choice") return card;
+          const answered = byId.get(card.id);
+          return answered ? { ...card, answered } : card;
+        };
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.role === "assistant"
+              ? {
+                  ...msg,
+                  ...(msg.cards ? { cards: msg.cards.map(patchCard) } : {}),
+                  ...(msg.parts
+                    ? {
+                        parts: msg.parts.map((p) =>
+                          p.type === "card"
+                            ? { ...p, card: patchCard(p.card) }
+                            : p,
+                        ),
+                      }
+                    : {}),
+                }
+              : msg,
+          ),
+        );
+        void api
+          .answerConversationCards(personaId, conversation.id, stamped)
+          .catch(() => {})
+          .finally(() => {
+            void sendMessage(replyText);
+          });
+      },
+      onQuoteReference: (reference) => {
+        editorRef.current?.insertReference(reference);
+      },
+      onQuickPrompt: (text, refs) => {
+        void sendMessage(text, refs ?? []);
+      },
+      onSwitchPersona: (targetId) => {
+        void reloadPersonas().then(() => {
+          selectPersona(targetId);
+          toast.success("已切换创作画像");
+        });
+      },
+    }),
+    [
+      isRunning,
+      submitting,
+      personaId,
+      conversation.id,
+      sendMessage,
+      reloadPersonas,
+      selectPersona,
+    ],
+  );
+
+  const lastAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]!.role === "assistant") return messages[i]!.id;
+    }
+    return "";
+  }, [messages]);
+
   return (
-    <ComposerPrimitive.TriggerPopoverRoot>
-      <div className="agent-composer-shell">
-        <ComposerPrimitive.TriggerPopover
-          char="@"
-          adapter={mention.adapter}
-          className="agent-mention-popover"
-        >
-          <ComposerPrimitive.TriggerPopover.Directive
-            formatter={mentionFormatter}
-            onInserted={(item) => {
-              const [type, ...rest] = item.id.split(":");
-              if (type !== "benchmark" && type !== "library") return;
-              onAddReference({
-                type,
-                id: rest.join(":"),
-                label: item.label,
-              });
-            }}
-          />
-          <ComposerPrimitive.TriggerPopoverItems>
-            {(items) =>
-              items.length ? (
-                items.map((item, index) => (
-                  <ComposerPrimitive.TriggerPopoverItem
-                    key={item.id}
-                    item={item}
-                    index={index}
-                    className="agent-mention-item"
-                  >
-                    {item.type === "benchmark" ? (
-                      <UsersThreeIcon size={17} />
-                    ) : (
-                      <NotePencilIcon size={17} />
-                    )}
-                    <span>
-                      <strong>{item.label}</strong>
-                      <small>{item.description}</small>
-                    </span>
-                  </ComposerPrimitive.TriggerPopoverItem>
-                ))
-              ) : (
-                <div className="agent-mention-empty">
-                  <AtIcon size={16} />
-                  没有匹配的对标账号或内容库条目
-                </div>
-              )
-            }
-          </ComposerPrimitive.TriggerPopoverItems>
-        </ComposerPrimitive.TriggerPopover>
-        <ComposerPrimitive.Root className="aui-composer">
-          {references.length ? (
-            <div className="agent-reference-chips">
-              {references.map((reference) => (
-                <span
-                  className="agent-reference-chip"
-                  key={reference.type + ":" + reference.id}
+    <div className="aui-thread">
+      <div
+        className="aui-viewport"
+        ref={viewportRef}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          stickToBottomRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+        }}
+      >
+        {messages.length === 0 ? (
+          <div className="aui-empty">
+            <div className="agent-welcome-mark">
+              <img src="/brand/maitian.png" alt="" />
+            </div>
+            <h2>今天准备创作什么？</h2>
+            <p>查笔记、聊着建画像、丢链接拆文案、看日历排期，输入 @ 引用任意内容。</p>
+            <div className="suggestion-grid">
+              {WELCOME_SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion.label}
+                  type="button"
+                  className="suggestion"
+                  onClick={() => void sendMessage(suggestion.text)}
                 >
-                  {reference.type === "benchmark" ? (
-                    <UsersThreeIcon size={13} />
-                  ) : (
-                    <NotePencilIcon size={13} />
-                  )}
-                  @{reference.label}
-                  <button
-                    type="button"
-                    aria-label={`移除引用：${reference.label}`}
-                    onClick={() => onRemoveReference(reference)}
-                  >
-                    <XIcon size={11} />
-                  </button>
-                </span>
+                  <SparkleIcon size={16} />
+                  <span>{suggestion.label}</span>
+                </button>
               ))}
             </div>
-          ) : null}
-          <ComposerPrimitive.Attachments>
-            {({ attachment }) =>
-              attachment.type === "image" && attachment.file ? (
-                <div className="agent-attachments">
-                  <AttachmentPrimitive.Root className="agent-attachment">
-                    <AttachmentPreview
-                      file={attachment.file}
-                      name={attachment.name}
-                    />
-                    <span>{attachment.name}</span>
-                    <AttachmentPrimitive.Remove
-                      className="agent-attachment-remove"
-                      aria-label={`移除附件：${attachment.name}`}
-                    >
-                      <XIcon size={12} />
-                    </AttachmentPrimitive.Remove>
-                  </AttachmentPrimitive.Root>
+          </div>
+        ) : (
+          messages.map((message) =>
+            message.role === "user" ? (
+              <div className="aui-message" key={message.id}>
+                <div className="aui-message-bubble aui-user">
+                  <UserMessageWithRefs
+                    text={message.content}
+                    references={message.references}
+                  />
+                  {message.images?.length ? (
+                    <div className="agent-msg-img-grid">
+                      {message.images.map((src, idx) => (
+                        <button
+                          key={`${message.id}-img-${idx}`}
+                          type="button"
+                          className="agent-msg-img-btn"
+                          title="点击放大查看图片"
+                          onClick={() => setPreviewImage(src)}
+                        >
+                          <img src={src} alt="" loading="lazy" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null
-            }
-          </ComposerPrimitive.Attachments>
-          <ComposerPrimitive.Input
-            className="aui-input"
-            placeholder="描述你的问题，输入 @ 引用对标账号或内容库，也可以附截图…"
-            rows={2}
+              </div>
+            ) : (
+              <AssistantMessageView
+                key={message.id}
+                message={message}
+                isLastAssistant={message.id === lastAssistantId}
+                isRunning={isRunning}
+                errorText={
+                  message.id === lastAssistantId ? runError : undefined
+                }
+                actions={cardActions}
+                onRegenerate={() => void regenerateLast()}
+              />
+            ),
+          )
+        )}
+      </div>
+
+      <div className="agent-composer-shell">
+        <div className="aui-composer agent-composer-compact">
+          {attachments.length ? (
+            <div className="agent-att-strip">
+              {attachments.map((att) =>
+                att.kind === "image" && att.previewUrl ? (
+                  <div className="agent-att-img" key={att.id}>
+                    <img
+                      src={att.previewUrl}
+                      alt=""
+                      title="点击查看大图"
+                      onClick={() => setPreviewImage(att.previewUrl!)}
+                    />
+                    <button
+                      type="button"
+                      className="agent-att-img-rm"
+                      aria-label="移除图片"
+                      onClick={() => removeAttachment(att.id)}
+                    >
+                      <XIcon size={11} weight="bold" />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    className="agent-att-file"
+                    key={att.id}
+                    title={att.file.name}
+                  >
+                    <FileIcon size={15} weight="duotone" />
+                    <span className="agent-att-file-meta">
+                      <b>{att.file.name}</b>
+                      <small>{formatBytes(att.file.size)}</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="agent-attachment-remove"
+                      aria-label={`移除附件：${att.file.name}`}
+                      onClick={() => removeAttachment(att.id)}
+                    >
+                      <XIcon size={11} />
+                    </button>
+                  </div>
+                ),
+              )}
+            </div>
+          ) : null}
+
+          <AgentPromptEditor
+            ref={editorRef}
+            personaId={personaId}
+            disabled={isRunning || submitting}
+            onChange={handleEditorChange}
+            onSubmit={handleSubmitPayload}
+            onPasteImages={addFiles}
           />
+
           <div className="agent-composer-controls">
             <div className="agent-composer-tools">
+              <button
+                type="button"
+                className="agent-ref-trigger-btn"
+                disabled={isRunning || submitting}
+                title="插入 @ 引用（内容库、历史作品、发布期数、对标、情报、洞察）"
+                onClick={() => editorRef.current?.openPicker()}
+              >
+                <AtIcon size={13} weight="bold" />
+                引用{refCount ? ` (${refCount})` : ""}
+              </button>
               <button
                 type="button"
                 className="ui-icon-button"
                 aria-label="添加图片附件"
                 title="添加图片附件"
-                onClick={() => fileInput.current?.click()}
+                disabled={isRunning || submitting}
+                onClick={() => fileInputRef.current?.click()}
               >
                 <PaperclipIcon size={17} />
               </button>
               <input
-                ref={fileInput}
+                ref={fileInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 multiple
@@ -619,306 +1173,69 @@ function AgentComposer({
                 onChange={(event) => {
                   const files = [...(event.target.files ?? [])];
                   event.target.value = "";
-                  for (const file of files.slice(0, 6)) {
-                    void aui.composer.addAttachment(file);
-                  }
+                  addFiles(files);
                 }}
               />
-              <span>@ 引用 · 支持图片</span>
+              <span>
+                {isRunning
+                  ? "后端持续运行中，切页或刷新不中断"
+                  : "支持粘贴图片 · 引用块退格整块删除"}
+              </span>
             </div>
-            <span className="agent-composer-hint">Enter 发送 · Shift + Enter 换行</span>
-            <ThreadPrimitive.If running={false}>
-              <ComposerPrimitive.Send
-                className="aui-send"
-                aria-label="发送消息"
-                title="发送消息"
-              >
-                <ArrowUpIcon size={19} weight="bold" />
-              </ComposerPrimitive.Send>
-            </ThreadPrimitive.If>
-            <ThreadPrimitive.If running>
-              <ComposerPrimitive.Cancel
+            <span className="agent-composer-hint">
+              Enter 发送 · Shift + Enter 换行
+            </span>
+            {isRunning ? (
+              <button
+                type="button"
                 className="aui-send aui-stop"
                 aria-label="停止生成"
                 title="停止生成"
+                onClick={() => void stopRun()}
               >
                 <StopIcon size={16} weight="fill" />
-              </ComposerPrimitive.Cancel>
-            </ThreadPrimitive.If>
-          </div>
-        </ComposerPrimitive.Root>
-      </div>
-    </ComposerPrimitive.TriggerPopoverRoot>
-  );
-}
-
-function ChatRuntime({
-  personaId,
-  conversation,
-  contentId,
-  onSaved,
-  flush,
-  initialPrompt,
-}: {
-  personaId: string;
-  conversation: Conversation;
-  contentId?: number;
-  onSaved: (value: ConversationSummary) => void;
-  flush: RefObject<() => Promise<void>>;
-  initialPrompt?: string;
-}) {
-  const [tools, setTools] = useState<ToolStep[]>([]);
-  const [references, setReferences] = useState<AgentReference[]>([]);
-  const referencesRef = useRef<AgentReference[]>([]);
-  const revisionRef = useRef(conversation.revision);
-  referencesRef.current = references;
-  const onTool = useCallback(
-    (step: ToolStep) =>
-      setTools((prev) =>
-        step.phase === "reset"
-          ? []
-          : [...prev.filter((item) => item.name !== step.name), step],
-      ),
-    [],
-  );
-  const adapter = useMemo(
-    () =>
-      createAdapter(personaId, onTool, {
-        getReferences: () => referencesRef.current,
-        contentId,
-        onConsumed: () => setReferences([]),
-      }),
-    [personaId, onTool, contentId],
-  );
-  const runtime = useLocalRuntime(adapter, {
-    maxSteps: 4,
-    adapters: {
-      attachments: new CompressedImageAttachmentAdapter(
-        personaId,
-        conversation.id,
-      ),
-    },
-    initialMessages: conversation.messages.map(storedMessage),
-  });
-  useEffect(() => {
-    if (initialPrompt) runtime.thread.composer.setText(initialPrompt);
-  }, [initialPrompt, runtime]);
-  const [saveError, setSaveError] = useState("");
-  const saveRef = useRef<() => void>(() => {});
-  useEffect(() => {
-    let signature = JSON.stringify(conversation.messages);
-    let lastUser = conversation.messages
-      .filter((message) => message.role === "user")
-      .at(-1)?.id;
-    let queue = Promise.resolve();
-    let active = true;
-    let failure: Error | null = null;
-    const save = (force = false) => {
-      const state = runtime.thread.getState();
-      const messages: ConversationMessage[] = state.messages
-        .filter(
-          (message) => message.role === "user" || message.role === "assistant",
-        )
-        .map((message) => ({
-          id: message.id,
-          role: message.role as "user" | "assistant",
-          content: messageText(message),
-          images:
-            message.role === "user" ? messageImages(message) : undefined,
-          createdAt: message.createdAt.toISOString(),
-        }))
-        .filter((message) => message.content.length > 0);
-      const user = messages
-        .filter((message) => message.role === "user")
-        .at(-1)?.id;
-      if (!force && state.isRunning && user === lastUser) return;
-      const next = JSON.stringify(messages);
-      if (!messages.length || next === signature) return;
-      signature = next;
-      lastUser = user;
-      queue = queue
-        .then(async () => {
-          const saved = await request<Conversation>(
-            conversationPath(personaId, conversation.id),
-            {
-              method: "PATCH",
-              body: JSON.stringify({ revision: revisionRef.current, messages }),
-            },
-          );
-          revisionRef.current = saved.revision;
-          failure = null;
-          onSaved(saved);
-          if (active) setSaveError("");
-        })
-        .catch((error: unknown) => {
-          failure = error instanceof Error ? error : new Error(String(error));
-          if (signature === next) signature = "";
-          if (active)
-            setSaveError(
-              error instanceof Error ? error.message : String(error),
-            );
-        });
-    };
-    saveRef.current = () => save(true);
-    const flushCurrent = async () => {
-      save(true);
-      await queue;
-      if (failure) throw failure;
-    };
-    flush.current = flushCurrent;
-    const unsubscribe = runtime.thread.subscribe(() => save());
-    return () => {
-      unsubscribe();
-      active = false;
-      runtime.thread.cancelRun();
-      save(true);
-      if (flush.current === flushCurrent)
-        flush.current = async () => {
-          await queue;
-          if (failure) throw failure;
-        };
-    };
-  }, [runtime, conversation, personaId, onSaved, flush]);
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="aui-thread">
-        <ThreadPrimitive.Viewport className="aui-viewport">
-          <ThreadPrimitive.Empty>
-            <div className="aui-empty">
-              <div className="agent-welcome-mark">
-                <img src="/brand/maitian.png" alt="" />
-              </div>
-              <h2>今天准备创作什么？</h2>
-              <p>查对标、找内容，或继续整理一条草稿。</p>
-              <div className="suggestion-grid">
-                {[
-                  "这个画像现在有哪些对标账号？各自的体量如何？",
-                  "最近采集的内容里，哪些是低粉爆款？为什么？",
-                  "帮我设计这个画像接下来 5 个选题方向",
-                  "解释一下为什么最近这条内容数据好/差",
-                ].map((suggestion) => (
-                  <button
-                    className="suggestion"
-                    key={suggestion}
-                    onClick={() =>
-                      runtime.thread.append({
-                        role: "user",
-                        content: [{ type: "text", text: suggestion }],
-                      })
-                    }
-                  >
-                    <SparkleIcon size={16} />
-                    <span>{suggestion}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </ThreadPrimitive.Empty>
-          <ThreadPrimitive.Messages>
-            {() => <ChatMessage />}
-          </ThreadPrimitive.Messages>
-        </ThreadPrimitive.Viewport>
-        {tools.length ? (
-          <details
-            className="agent-tool-activity"
-            open={tools.some((tool) => tool.phase === "start")}
-          >
-            <summary>
-              {tools.some((tool) => tool.phase === "start") ? (
-                <CircleNotchIcon className="is-spinning" size={14} />
-              ) : (
-                <CheckCircleIcon size={14} />
-              )}
-              已处理 {tools.length} 项数据任务
-            </summary>
-            {tools.map((tool) => (
-              <div key={tool.name}>
-                {tool.phase === "start" ? (
-                  <CircleNotchIcon className="is-spinning" size={13} />
-                ) : tool.isError ? (
-                  <WarningCircleIcon size={13} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="aui-send"
+                disabled={!hasContent || submitting}
+                aria-label="发送消息"
+                title="发送消息"
+                onClick={() => {
+                  if (editorRef.current) {
+                    handleSubmitPayload(editorRef.current.getPayload());
+                  }
+                }}
+              >
+                {submitting ? (
+                  <CircleNotchIcon size={17} className="is-spinning" />
                 ) : (
-                  <CheckCircleIcon size={13} />
+                  <ArrowUpIcon size={19} weight="bold" />
                 )}
-                {{
-                  persona_context: "读取画像",
-                  persona_list: "读取画像列表",
-                  account_list: "读取自有账号",
-                  benchmark_list: "查询对标账号",
-                  benchmark_sync: "同步账号",
-                  benchmark_add: "添加对标",
-                  posts_list: "检索内容",
-                  content_get: "读取内容详情",
-                  content_import: "从链接导入",
-                  content_analysis: "读取转写拆解",
-                  content_transcribe: "发起转写拆解",
-                  recommendations_list: "读取每日推荐",
-                  discover_run: "采集与推荐",
-                  library_save: "加入内容库",
-                  library_list: "读取内容库",
-                  library_get: "读取稿件",
-                  library_create: "新建内容",
-                  library_update: "更新稿件",
-                  folder_list: "读取文件夹",
-                  folder_create: "新建文件夹",
-                  folder_delete: "删除文件夹",
-                  job_list: "读取任务列表",
-                  job_get: "读取任务",
-                  job_cancel: "取消任务",
-                  job_retry: "重试任务",
-                  job_discover: "排队采集",
-                  job_import: "排队导入",
-                  insights_search: "检索历史洞察",
-                  insight_write: "保存洞察",
-                  archive_calls: "读取调用记录",
-                  archive_media: "查询素材",
-                  spend_today: "读取花费",
-                }[tool.name] || tool.name}
-                <span>
-                  {tool.phase === "start"
-                    ? "执行中"
-                    : tool.isError
-                      ? "未完成"
-                      : "已完成"}
-                </span>
-              </div>
-            ))}
-          </details>
-        ) : null}
-        {saveError ? (
-          <div className="agent-save-error" role="alert">
-            对话尚未保存：{saveError}{" "}
-            <Button size="sm" onClick={() => saveRef.current()}>
-              重试保存
-            </Button>
+              </button>
+            )}
           </div>
-        ) : null}
-        <AgentComposer
-          personaId={personaId}
-          references={references}
-          onAddReference={(reference) =>
-            setReferences((prev) =>
-              prev.some(
-                (item) =>
-                  item.type === reference.type && item.id === reference.id,
-              )
-                ? prev
-                : [...prev, reference],
-            )
-          }
-          onRemoveReference={(reference) =>
-            setReferences((prev) =>
-              prev.filter(
-                (item) =>
-                  !(
-                    item.type === reference.type && item.id === reference.id
-                  ),
-              ),
-            )
-          }
-        />
-      </ThreadPrimitive.Root>
-    </AssistantRuntimeProvider>
+        </div>
+      </div>
+
+      {previewImage ? (
+        <Modal title="查看图片" onClose={() => setPreviewImage(null)}>
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <img
+              src={previewImage}
+              alt=""
+              style={{
+                maxWidth: "100%",
+                maxHeight: "72vh",
+                borderRadius: 12,
+                objectFit: "contain",
+              }}
+            />
+          </div>
+        </Modal>
+      ) : null}
+    </div>
   );
 }
 
@@ -926,10 +1243,12 @@ function AgentWorkspace({
   personaId,
   contentId,
   conversationId,
+  mode,
 }: {
   personaId: string;
   contentId?: number;
   conversationId?: string;
+  mode?: "create-persona" | "edit-persona";
 }) {
   const navigate = useNavigate();
   const [historyCollapsed, setHistoryCollapsed] = useState(
@@ -937,18 +1256,26 @@ function AgentWorkspace({
   );
   const [historyQuery, setHistoryQuery] = useState("");
   const [items, setItems] = useState<ConversationSummary[]>([]);
+  const [runningIds, setRunningIds] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [prompt, setPrompt] = useState<{ id: string; text: string } | null>(
     null,
   );
+  const [autoSend, setAutoSend] = useState<{ id: string; text: string } | null>(
+    null,
+  );
   const loadId = useRef(0);
-  const flush = useRef<() => Promise<void>>(async () => {});
   const removedIds = useRef(new Set<string>());
+
   const saved = useCallback(
     (value: ConversationSummary) =>
       setItems((prev) =>
@@ -960,11 +1287,40 @@ function AgentWorkspace({
       ),
     [],
   );
+
+  const handleRunningChange = useCallback((id: string, running: boolean) => {
+    setRunningIds((prev) => {
+      const has = prev.has(id);
+      if (has === running) return prev;
+      const next = new Set(prev);
+      if (running) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  // 拉取后端正在运行中的会话 ID（刷新/切页后侧边栏立即标出呼吸灯）
+  useEffect(() => {
+    let active = true;
+    const poll = () => {
+      void api
+        .runningConversations(personaId)
+        .then((res) => {
+          if (active) setRunningIds(new Set(res.conversationIds));
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [personaId]);
+
   const create = async () => {
     setBusy(true);
-    setError("");
     try {
-      await flush.current();
       const value = await request<Conversation>(conversationPath(personaId), {
         method: "POST",
       });
@@ -972,26 +1328,20 @@ function AgentWorkspace({
       setSelected(value.id);
       navigate("/agent?conversation=" + value.id, { replace: true });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
   };
-  const open = async (id: string) => {
+
+  const open = (id: string) => {
     if (id === selected) return;
-    setBusy(true);
-    try {
-      await flush.current();
-      setSelected(id);
-      if (window.matchMedia("(max-width: 760px)").matches)
-        setHistoryCollapsed(true);
-      navigate("/agent?conversation=" + id, { replace: true });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
+    setSelected(id);
+    if (window.matchMedia("(max-width: 760px)").matches)
+      setHistoryCollapsed(true);
+    navigate("/agent?conversation=" + id, { replace: true });
   };
+
   useEffect(() => {
     const controller = new AbortController();
     void request<{ items: ConversationSummary[] }>(
@@ -1028,6 +1378,25 @@ function AgentWorkspace({
               "/agent?conversation=" + value.id + "&content=" + contentId,
               { replace: true },
             );
+        } else if (mode && !conversationId) {
+          const value = await request<Conversation>(
+            conversationPath(personaId),
+            { method: "POST", signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          setItems([
+            value,
+            ...result.items.filter((item) => item.id !== value.id),
+          ]);
+          setSelected(value.id);
+          setAutoSend({
+            id: value.id,
+            text:
+              mode === "create-persona"
+                ? "我想通过对话新建一个创作画像，请分步用选项卡片问我几个关键问题，最后给我摘要确认后再创建。"
+                : "请先读取我当前创作画像的配置，指出可以优化或缺失的地方，再用选项卡片一步步帮我完善更新。",
+          });
+          navigate("/agent?conversation=" + value.id, { replace: true });
         } else {
           setItems(result.items);
           setSelected(
@@ -1036,16 +1405,16 @@ function AgentWorkspace({
               null,
           );
         }
-        setError("");
       })
       .catch((reason: Error) => {
-        if (!controller.signal.aborted) setError(reason.message);
+        if (!controller.signal.aborted) toast.error(reason.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [personaId, contentId, conversationId, navigate]);
+  }, [personaId, contentId, conversationId, mode, navigate]);
+
   useEffect(() => {
     const id = ++loadId.current;
     setConversation(null);
@@ -1057,155 +1426,355 @@ function AgentWorkspace({
       .then((value) => {
         if (id === loadId.current) {
           setConversation(value);
-          setError("");
         }
       })
       .catch((reason: Error) => {
         if (!controller.signal.aborted && id === loadId.current)
-          setError(reason.message);
+          toast.error(reason.message);
       });
     return () => controller.abort();
   }, [personaId, selected]);
-  const remove = async () => {
-    if (!deleting) return;
+
+  const submitRename = async () => {
+    if (!renaming || !renaming.title.trim()) return;
     setBusy(true);
-    removedIds.current.add(deleting.id);
     try {
-      await request(conversationPath(personaId, deleting.id), {
-        method: "DELETE",
-      });
-      const remaining = items.filter((item) => item.id !== deleting.id);
-      setItems(remaining);
-      if (selected === deleting.id) setSelected(remaining[0]?.id ?? null);
-      if (selected === deleting.id)
-        navigate(
-          remaining[0] ? "/agent?conversation=" + remaining[0].id : "/agent",
-          { replace: true },
-        );
-      setDeleting(null);
-      setError("");
+      const updated = await request<Conversation>(
+        conversationPath(personaId, renaming.id),
+        {
+          method: "PATCH",
+          body: JSON.stringify({ title: renaming.title.trim() }),
+        },
+      );
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === updated.id
+            ? {
+                ...row,
+                title: updated.title,
+                revision: updated.revision,
+                updatedAt: updated.updatedAt,
+              }
+            : row,
+        ),
+      );
+      setConversation((curr) =>
+        curr && curr.id === updated.id
+          ? { ...curr, title: updated.title, revision: updated.revision }
+          : curr,
+      );
+      setRenaming(null);
+      toast.success("已重命名对话");
     } catch (reason) {
-      removedIds.current.delete(deleting.id);
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
   };
+
+  const removeSelectedBatch = async () => {
+    if (!selectedIds.length) return;
+    if (!window.confirm(`确认删除选中的 ${selectedIds.length} 条历史对话？`))
+      return;
+    setBusy(true);
+    try {
+      for (const id of selectedIds) {
+        removedIds.current.add(id);
+        await request(conversationPath(personaId, id), { method: "DELETE" });
+      }
+      const idSet = new Set(selectedIds);
+      const next = items.filter((item) => !idSet.has(item.id));
+      setItems(next);
+      setSelectedIds([]);
+      setSelectMode(false);
+      if (selected && idSet.has(selected)) {
+        const nextId = next[0]?.id ?? null;
+        setSelected(nextId);
+        navigate(nextId ? "/agent?conversation=" + nextId : "/agent", {
+          replace: true,
+        });
+      }
+      toast.success(`已删除 ${idSet.size} 条对话`);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!deleting) return;
+    const target = deleting;
+    setBusy(true);
+    try {
+      removedIds.current.add(target.id);
+      await request(conversationPath(personaId, target.id), {
+        method: "DELETE",
+      });
+      const next = items.filter((item) => item.id !== target.id);
+      setItems(next);
+      setDeleting(null);
+      if (selected === target.id) {
+        const nextId = next[0]?.id ?? null;
+        setSelected(nextId);
+        navigate(nextId ? "/agent?conversation=" + nextId : "/agent", {
+          replace: true,
+        });
+      }
+      toast.success("已删除对话");
+    } catch (reason) {
+      removedIds.current.delete(target.id);
+      toast.error(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filtered = useMemo(() => {
+    const keyword = historyQuery.trim().toLowerCase();
+    if (!keyword) return items;
+    return items.filter((item) => item.title.toLowerCase().includes(keyword));
+  }, [items, historyQuery]);
+
+  const groups = useMemo(() => groupConversations(filtered), [filtered]);
+  const activeSummary = items.find((item) => item.id === selected);
+
   return (
     <div
-      className={`agent-layout ${historyCollapsed ? "history-collapsed" : ""}`}
+      className={
+        "agent-layout" + (historyCollapsed ? " history-collapsed" : "")
+      }
     >
-      <aside
-        className="agent-history"
-        aria-label="历史对话"
-        aria-hidden={historyCollapsed || undefined}
-        inert={historyCollapsed || undefined}
-      >
-        <Button
-          className="agent-new"
-          onClick={() => void create()}
-          disabled={busy}
-        >
-          <PlusIcon size={17} />
-          新建对话
-        </Button>
+      <aside className="agent-history" aria-label="历史对话">
+        <div className="agent-history-top">
+          <Button
+            className="agent-new"
+            size="sm"
+            disabled={busy}
+            onClick={() => void create()}
+          >
+            <PlusIcon size={15} />
+            新对话
+          </Button>
+          {items.length > 0 ? (
+            <IconButton
+              label={selectMode ? "退出批量选择" : "批量管理对话"}
+              onClick={() => {
+                setSelectMode((v) => !v);
+                setSelectedIds([]);
+              }}
+            >
+              <CheckSquareIcon size={16} />
+            </IconButton>
+          ) : null}
+          <IconButton
+            label="收起历史对话"
+            onClick={() => setHistoryCollapsed(true)}
+          >
+            <SidebarSimpleIcon size={16} />
+          </IconButton>
+        </div>
+
         <SearchBox
           value={historyQuery}
           onChange={setHistoryQuery}
-          placeholder="搜索历史对话"
+          placeholder="搜索对话…"
         />
-        <div className="agent-history-list">
-          {loading ? <Empty>加载中…</Empty> : null}
-          {!loading && items.length === 0 ? (
-            <Empty>还没有历史对话</Empty>
-          ) : null}
-          {groupConversations(
-            items.filter((item) =>
-              item.title.toLowerCase().includes(historyQuery.toLowerCase()),
-            ),
-          ).map((group) => (
-            <section className="agent-history-group" key={group.label}>
-              <h2>{group.label}</h2>
-              {group.items.map((item) => (
-                <div
-                  className={`agent-history-row ${item.id === selected ? "on" : ""}`}
-                  key={item.id}
-                >
-                  <button
-                    className="agent-conversation"
-                    disabled={busy}
-                    onClick={() => void open(item.id)}
-                    aria-current={item.id === selected ? "true" : undefined}
-                  >
-                    <ChatCircleIcon size={16} />
-                    <span>{item.title}</span>
-                  </button>
-                  <button
-                    className="agent-delete"
-                    aria-label={`删除对话：${item.title}`}
-                    onClick={() => setDeleting(item)}
-                  >
-                    <TrashIcon size={15} />
-                  </button>
-                </div>
-              ))}
-            </section>
-          ))}
-        </div>
-      </aside>
-      <div className="agent-chat">
-        <header className="agent-chat-header">
-          <IconButton
-            label={historyCollapsed ? "展开历史对话" : "收起历史对话"}
-            onClick={() => setHistoryCollapsed((value) => !value)}
+
+        {selectMode ? (
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              padding: "4px 2px 6px",
+              fontSize: 11.5,
+            }}
           >
-            <SidebarSimpleIcon size={19} />
-          </IconButton>
-          <span>{conversation?.title || "开始对话"}</span>
-          <small>自动保存</small>
-        </header>
-        {error ? (
-          <div className="error-box" role="alert">
-            {error}
+            <span className="faint">已选 {selectedIds.length} 条</span>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy || !selectedIds.length}
+              onClick={() => void removeSelectedBatch()}
+            >
+              删除所选
+            </Button>
           </div>
         ) : null}
+
+        <div className="agent-history-list">
+          {groups.length ? (
+            groups.map((group) => (
+              <div className="agent-history-group" key={group.label}>
+                <div className="agent-history-label">{group.label}</div>
+                {group.items.map((item) => {
+                  const isItemRunning = runningIds.has(item.id);
+                  const checked = selectedIds.includes(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className={
+                        "agent-history-row" +
+                        (item.id === selected ? " on" : "")
+                      }
+                    >
+                      {selectMode ? (
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`选择对话：${item.title}`}
+                          onChange={(e) =>
+                            setSelectedIds((prev) =>
+                              e.target.checked
+                                ? [...prev, item.id]
+                                : prev.filter((x) => x !== item.id),
+                            )
+                          }
+                        />
+                      ) : null}
+                      <button
+                        type="button"
+                        className="agent-history-item"
+                        onClick={() => open(item.id)}
+                      >
+                        {isItemRunning ? (
+                          <span
+                            className="agent-live-dot"
+                            title="后端正在生成中"
+                          />
+                        ) : (
+                          <ChatCircleIcon size={15} />
+                        )}
+                        <span className="truncate">{item.title}</span>
+                      </button>
+                      {!selectMode ? (
+                        <div className="agent-history-actions">
+                          <IconButton
+                            label="重命名"
+                            onClick={() =>
+                              setRenaming({ id: item.id, title: item.title })
+                            }
+                          >
+                            <PencilSimpleIcon size={13} />
+                          </IconButton>
+                          <IconButton
+                            label="删除"
+                            onClick={() => setDeleting(item)}
+                          >
+                            <TrashIcon size={13} />
+                          </IconButton>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))
+          ) : (
+            <div className="agent-history-empty">
+              {loading ? "加载中…" : historyQuery ? "没有匹配的对话" : "还没有历史对话"}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <section className="agent-chat">
+        <header className="agent-chat-header">
+          {historyCollapsed ? (
+            <IconButton
+              label="展开历史对话"
+              onClick={() => setHistoryCollapsed(false)}
+            >
+              <SidebarSimpleIcon size={17} />
+            </IconButton>
+          ) : null}
+          <span>{activeSummary?.title ?? "新对话"}</span>
+          {selected && runningIds.has(selected) ? (
+            <small className="agent-header-live">
+              <span className="agent-live-dot" /> 后端生成中
+            </small>
+          ) : (
+            <small>后端自动持久化</small>
+          )}
+        </header>
+
         {conversation ? (
-          <ChatRuntime
+          <ChatThread
             key={conversation.id}
             personaId={personaId}
             conversation={conversation}
             contentId={contentId}
-            onSaved={saved}
-            flush={flush}
             initialPrompt={
               prompt?.id === conversation.id ? prompt.text : undefined
             }
+            autoSendPrompt={
+              autoSend?.id === conversation.id ? autoSend.text : undefined
+            }
+            onConversationUpdated={saved}
+            onRunningChange={handleRunningChange}
           />
         ) : (
-          <div className="agent-start">
-            <ChatCircleIcon size={36} />
-            <p>{selected ? "加载对话…" : "开始一段新对话"}</p>
-            {!selected ? (
-              <Button
-                variant="primary"
-                onClick={() => void create()}
-                disabled={busy}
-              >
-                新建对话
+          <div className="aui-empty">
+            <div className="agent-welcome-mark">
+              <img src="/brand/maitian.png" alt="" />
+            </div>
+            <h2>{loading ? "正在加载对话…" : "开始一段新对话"}</h2>
+            {!loading ? (
+              <Button variant="primary" disabled={busy} onClick={() => void create()}>
+                <PlusIcon size={15} /> 新建对话
               </Button>
             ) : null}
           </div>
         )}
-      </div>
+      </section>
+
+      {renaming ? (
+        <Modal
+          title="重命名对话"
+          onClose={() => {
+            if (!busy) setRenaming(null);
+          }}
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitRename();
+            }}
+            style={{ display: "grid", gap: 12 }}
+          >
+            <input
+              autoFocus
+              maxLength={60}
+              className="ops-form-input"
+              value={renaming.title}
+              onChange={(e) =>
+                setRenaming({ ...renaming, title: e.target.value })
+              }
+            />
+            <div className="modal-actions">
+              <Button disabled={busy} onClick={() => setRenaming(null)}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy || !renaming.title.trim()}
+              >
+                保存标题
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
       {deleting ? (
         <Modal
           title="删除对话"
-          subtitle={deleting.title}
           onClose={() => {
             if (!busy) setDeleting(null);
           }}
         >
-          <p>从历史列表中移除这段对话。</p>
+          <p>确认从历史列表中移除「{deleting.title}」？</p>
           <div className="modal-actions">
             <Button disabled={busy} onClick={() => setDeleting(null)}>
               取消
@@ -1227,16 +1796,22 @@ function AgentWorkspace({
 export function AgentPage() {
   const { current, loading } = usePersona();
   const location = useLocation();
-  const contentId =
-    Number(new URLSearchParams(location.search).get("content")) || undefined;
-  const conversationId =
-    new URLSearchParams(location.search).get("conversation") || undefined;
+  const params = new URLSearchParams(location.search);
+  const contentId = Number(params.get("content")) || undefined;
+  const conversationId = params.get("conversation") || undefined;
+  const rawMode = params.get("mode");
+  const mode =
+    rawMode === "create-persona" || rawMode === "edit-persona"
+      ? rawMode
+      : undefined;
+
   return current ? (
     <AgentWorkspace
       key={current.id}
       personaId={current.id}
       contentId={contentId}
       conversationId={conversationId}
+      mode={mode}
     />
   ) : (
     <Empty>{loading ? "正在加载画像…" : "先创建画像。"}</Empty>

@@ -16,23 +16,7 @@ export default defineConfig(({ mode }) => {
       // Prepare the lazy Agent page's dependencies at startup as well.
       include: ["@assistant-ui/react", "react-markdown", "remark-gfm"],
     },
-    plugins: [
-      tailwindcss(),
-      react(),
-      {
-        name: "removed-standalone-view",
-        configureServer(server) {
-          server.middlewares.use((request, response, next) => {
-            if (/^\/legacy(?:[/?#]|$)/.test(request.url ?? "")) {
-              response.statusCode = 404;
-              response.end("Not found");
-              return;
-            }
-            next();
-          });
-        },
-      },
-    ],
+    plugins: [tailwindcss(), react()],
     server: {
       port: 5173,
       proxy: {

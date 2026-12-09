@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  LibraryFolder,
-  LibraryItem,
-  LibraryProposal,
-  LibraryStatus,
-  LibraryVersion,
+import { useNavigate } from "react-router";
+import {
+  PUBLISH_PLATFORMS,
+  PUBLISH_PLATFORM_LABELS,
+  type LibraryFolder,
+  type LibraryItem,
+  type LibraryProposal,
+  type LibraryStatus,
+  type LibraryVersion,
+  type PublishPlatform,
 } from "@maitian/shared";
 import {
   CheckCircleIcon,
@@ -12,14 +16,25 @@ import {
   WarningCircleIcon,
   ArrowCounterClockwiseIcon,
   SparkleIcon,
+  PaperPlaneTiltIcon,
+  CopyIcon,
+  ArrowSquareOutIcon,
+  TrashIcon,
 } from "@phosphor-icons/react";
-import { api } from "../api";
+import {
+  api,
+  type LibraryPublishEpisodeRef,
+  type LibraryPublishPackageResponse,
+  type LibraryPublishTaskRef,
+} from "../api";
 import { usePersona } from "../state/persona";
 import { Button, Field, Input, Select, Textarea, PLATFORM_LABELS } from "./ui";
 import { FieldGroup } from "./ui/field";
 import { Panel, Notice } from "./WorkspaceUi";
 import { Cover } from "./Cover";
 import { ProposalDiff } from "./ProposalDiff";
+import { MarkdownEditor } from "./MarkdownEditor";
+import { PlatformChip } from "./PublishUi";
 
 export const LIBRARY_STAGES = [
   { id: "saved", label: "待整理" },
@@ -41,6 +56,7 @@ type FormState = {
   body: string;
   notes: string;
   tags: string;
+  targetPlatforms: PublishPlatform[];
   status: LibraryStatus;
   platform: string;
   folderId: string;
@@ -53,11 +69,25 @@ function formOf(item?: LibraryItem): FormState {
     body: item?.body ?? "",
     notes: item?.notes ?? "",
     tags: item?.tags.join("、") ?? "",
+    targetPlatforms: item?.targetPlatforms ?? [],
     status: item?.status ?? "saved",
     platform: item?.platform ?? "",
     folderId: item?.folderId ? String(item.folderId) : "",
   };
 }
+
+const PUBLISH_TASK_STATE_LABEL: Record<string, string> = {
+  planned: "待填写",
+  pending: "待处理",
+  running: "填写中",
+  filled: "已填写",
+  awaiting_user: "待点发布",
+  scheduled: "已定时",
+  published: "已发布",
+  failed: "失败",
+  not_logged_in: "未登录",
+  skipped: "已跳过",
+};
 
 type SaveState = "idle" | "saving" | "saved" | "error" | "conflict";
 
@@ -74,6 +104,7 @@ export function LibraryEditor({
   onClose: () => void;
   onSaved: (value: LibraryItem) => void;
 }) {
+  const navigate = useNavigate();
   const { current } = usePersona();
   const [item, setItem] = useState<LibraryItem | undefined>(initial);
   const [form, setForm] = useState<FormState>(() => {
@@ -89,8 +120,19 @@ export function LibraryEditor({
   const [busy, setBusy] = useState(false);
   const [versions, setVersions] = useState<LibraryVersion[] | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<"body" | "notes">("body");
   const [proposals, setProposals] = useState<LibraryProposal[] | null>(null);
   const [proposalBusy, setProposalBusy] = useState<number | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishStatus, setPublishStatus] = useState<{
+    linked: boolean;
+    episode: LibraryPublishEpisodeRef | null;
+    tasks: LibraryPublishTaskRef[];
+  } | null>(null);
+  const [publishPreview, setPublishPreview] =
+    useState<LibraryPublishPackageResponse | null>(null);
+  const [pkgSchedule, setPkgSchedule] = useState("");
   const formRef = useRef(form);
   const itemRef = useRef(item);
   const revisionRef = useRef(item?.revision ?? 0);
@@ -111,6 +153,7 @@ export function LibraryEditor({
         .split(/[、,，\n]/)
         .map((tag) => tag.trim())
         .filter(Boolean),
+      targetPlatforms: value.targetPlatforms,
       status: value.status,
       platform: value.platform || null,
       folderId: value.folderId ? Number(value.folderId) : null,
@@ -146,6 +189,8 @@ export function LibraryEditor({
   useEffect(() => {
     if (!item) {
       setProposals(null);
+      setPublishStatus(null);
+      setPublishPreview(null);
       return;
     }
     let active = true;
@@ -156,6 +201,14 @@ export function LibraryEditor({
       })
       .catch((reason: Error) => {
         if (active) setError(reason.message);
+      });
+    api
+      .libraryPublishStatus(item.personaId, item.id)
+      .then((result) => {
+        if (active) setPublishStatus(result);
+      })
+      .catch(() => {
+        if (active) setPublishStatus(null);
       });
     return () => {
       active = false;
@@ -225,6 +278,139 @@ export function LibraryEditor({
 
   const set = <K extends keyof FormState>(name: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const activePersonaId = item?.personaId ?? current?.id ?? "";
+  const uploadImage = useMemo(() => {
+    if (!activePersonaId) return undefined;
+    return async (dataUrl: string, name: string) => {
+      const saved = await api.uploadLibraryAttachment(activePersonaId, {
+        dataUrl,
+        name,
+      });
+      return { url: saved.url, name: saved.name };
+    };
+  }, [activePersonaId]);
+
+  const toggleTargetPlatform = (platform: PublishPlatform) => {
+    setForm((prev) => {
+      const exists = prev.targetPlatforms.includes(platform);
+      return {
+        ...prev,
+        targetPlatforms: exists
+          ? prev.targetPlatforms.filter((entry) => entry !== platform)
+          : [...prev.targetPlatforms, platform],
+      };
+    });
+  };
+
+  const refreshPublishStatus = async () => {
+    const active = itemRef.current;
+    if (!active) return;
+    setPublishBusy(true);
+    try {
+      const result = await api.libraryPublishStatus(active.personaId, active.id);
+      setPublishStatus(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setPublishBusy(false);
+    }
+  };
+
+  const runPublishPackage = async (
+    mode: "preview" | "create",
+    forceUpdate = false,
+  ) => {
+    const active = itemRef.current;
+    if (!active) return;
+    if (dirtyRef.current) {
+      const ok = await flush();
+      if (!ok) return;
+    }
+    setPublishBusy(true);
+    setError("");
+    try {
+      const result = await api.libraryPublishPackage(
+        active.personaId,
+        active.id,
+        {
+          mode,
+          forceUpdate: forceUpdate || undefined,
+          platforms: formRef.current.targetPlatforms.length
+            ? formRef.current.targetPlatforms
+            : undefined,
+          schedule: pkgSchedule.trim() || null,
+          writeFiles: true,
+        },
+      );
+      setPublishPreview(result);
+      setPublishOpen(true);
+      if (mode === "create" && result.episode) {
+        setPublishStatus({
+          linked: true,
+          episode: result.episode,
+          tasks: result.tasks ?? [],
+        });
+        if (result.item) {
+          setItem(result.item);
+          itemRef.current = result.item;
+          revisionRef.current = result.item.revision;
+          const next = formOf(result.item);
+          setForm(next);
+          formRef.current = next;
+          signatureRef.current = JSON.stringify(payloadOf(next));
+          onSaved(result.item);
+        }
+        setNotice(
+          result.updated
+            ? result.filesWritten
+              ? `已将最新稿件同步回发布工程「${result.episode.id}」（保留已有 skip/成片/封面）。`
+              : `已同步最新稿件到发布工程「${result.episode.id}」数据库快照。`
+            : result.existed
+              ? `已关联已有发布工程「${result.episode.id}」。`
+              : result.filesWritten
+                ? `已生成发布工程「${result.episode.id}」，并写入发布素材.md 与 publish.json。`
+                : `已登记发布工程「${result.episode.id}」（未配置或未找到工程根目录，仅写入数据库快照）。`,
+        );
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setPublishBusy(false);
+    }
+  };
+
+  const copyPreviewMarkdown = async () => {
+    if (!publishPreview?.markdown) return;
+    try {
+      await navigator.clipboard.writeText(publishPreview.markdown);
+      setNotice("已复制发布素材.md 到剪贴板。");
+    } catch {
+      setError("复制失败，请手动选中文本复制。");
+    }
+  };
+
+  const removeItem = async () => {
+    const active = itemRef.current;
+    if (!active) return;
+    if (
+      !window.confirm(
+        `确定永久删除「${active.title || "未命名内容"}」？版本历史与待确认建议也会一并删除（已生成的发布工程会保留）。`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteLibraryItem(active.personaId, active.id);
+      dirtyRef.current = false;
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const create = async () => {
@@ -431,196 +617,47 @@ export function LibraryEditor({
   return (
     <Panel
       title={item ? "编辑内容" : "新建内容"}
-      description={
-        item
-          ? "稿件正文与来源素材分开保存，修改会自动留版本。"
-          : "先建一条内容，再在同一个窗口里继续写。"
-      }
       onClose={() => void close()}
       wide
+      className="library-studio-panel"
     >
       <form
+        className="library-studio-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (!item) void create();
           else void flush();
         }}
       >
-        <FieldGroup>
-          <Notice message={error} error onClose={() => setError("")} />
-          <Notice message={notice} onClose={() => setNotice("")} />
-          <div className="library-editor-status">
-            <span className={"save-" + saveState}>
-              {saveState === "saving" ? (
-                <ClockIcon size={14} />
-              ) : saveState === "error" || saveState === "conflict" ? (
-                <WarningCircleIcon size={14} />
-              ) : (
-                <CheckCircleIcon size={14} />
-              )}
-              {stateLabel}
-            </span>
-            {item ? (
-              <span className="ui-muted">
-                版本 r{item.revision} · 来源{" "}
-                {item.postId ? "作品链接" : "手工创建"}
-              </span>
-            ) : null}
-            {saveState === "conflict" ? (
-              <Button size="sm" onClick={() => void reloadLatest()} disabled={busy}>
-                载入最新版本
-              </Button>
-            ) : null}
-          </div>
-          {item && proposals?.length ? (
-            <section
-              className="library-proposals"
-              aria-label="Agent 修改建议"
-            >
-              <header>
-                <span className="library-proposals-title">
-                  <SparkleIcon size={16} />
-                  Agent 建议
+        <div className="library-studio-split">
+          <aside className="library-studio-sidebar" aria-label="内容参数">
+            <FieldGroup>
+              <Notice message={error} error onClose={() => setError("")} />
+              <Notice message={notice} onClose={() => setNotice("")} />
+              <div className="library-editor-status">
+                <span className={"save-" + saveState}>
+                  {saveState === "saving" ? (
+                    <ClockIcon size={14} />
+                  ) : saveState === "error" || saveState === "conflict" ? (
+                    <WarningCircleIcon size={14} />
+                  ) : (
+                    <CheckCircleIcon size={14} />
+                  )}
+                  {stateLabel}
                 </span>
-                <span className="ui-muted">
-                  {proposals.length} 条待确认
-                </span>
-              </header>
-              {proposals.map((proposal) => {
-                const stale = item.revision !== proposal.baseRevision;
-                return (
-                  <article className="library-proposal" key={proposal.id}>
-                    <div className="library-proposal-head">
-                      <div>
-                        <strong>
-                          {proposal.summary || "建议修改稿件"}
-                        </strong>
-                        <small>
-                          基于 r{proposal.baseRevision} ·{" "}
-                          {new Date(proposal.createdAt).toLocaleString("zh-CN")}
-                        </small>
-                      </div>
-                      <div className="ui-actions">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={
-                            proposalBusy !== null ||
-                            busy ||
-                            saveState === "saving"
-                          }
-                          onClick={() => void applyProposal(proposal)}
-                        >
-                          {proposalBusy === proposal.id
-                            ? "应用中…"
-                            : stale
-                              ? "仍要应用"
-                              : "应用"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          disabled={proposalBusy !== null || busy}
-                          onClick={() => void discardProposal(proposal)}
-                        >
-                          忽略
-                        </Button>
-                      </div>
-                    </div>
-                    {stale ? (
-                      <p className="library-proposal-stale">
-                        稿件已从 r{proposal.baseRevision} 更新到 r
-                        {item.revision}；下面的 diff 以当前稿件为基准。
-                      </p>
-                    ) : null}
-                    <ProposalDiff
-                      item={item}
-                      proposal={proposal}
-                      folders={folders}
-                    />
-                  </article>
-                );
-              })}
-            </section>
-          ) : null}
-          <Field label="标题">
-            <Input
-              autoFocus
-              required
-              maxLength={200}
-              placeholder="记录一个值得继续创作的想法"
-              value={form.title}
-              onChange={(event) => set("title", event.target.value)}
-            />
-          </Field>
-          <div className="ui-form-grid">
-            <Field label="创作进度">
-              <Select
-                value={form.status}
-                onChange={(event) =>
-                  set("status", event.target.value as LibraryStatus)
-                }
-              >
-                {LIBRARY_STAGES.map((stage) => (
-                  <option key={stage.id} value={stage.id}>
-                    {stage.label}
-                  </option>
-                ))}
-                {form.status === "archived" ? (
-                  <option value="archived">已归档</option>
+                {saveState === "conflict" ? (
+                  <Button
+                    size="sm"
+                    onClick={() => void reloadLatest()}
+                    disabled={busy}
+                  >
+                    载入最新
+                  </Button>
                 ) : null}
-              </Select>
-            </Field>
-            <Field label="文件夹">
-              <Select
-                value={form.folderId}
-                onChange={(event) => set("folderId", event.target.value)}
-              >
-                <option value="">未分组</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>
-                    {folder.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={item?.postId ? "来源平台" : "目标平台"}>
-              <Select
-                disabled={!!item?.postId}
-                value={form.platform}
-                onChange={(event) => set("platform", event.target.value)}
-              >
-                <option value="">暂不指定</option>
-                {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-          <Field label="创作角度">
-            <Textarea
-              rows={2}
-              maxLength={1000}
-              value={form.angle}
-              onChange={(event) => set("angle", event.target.value)}
-              placeholder="准备回应什么问题？加入什么自己的经历或观点？"
-            />
-          </Field>
-          <div className="library-editor-columns">
-            <Field label="我的稿件" hint="正式正文；导出和后续发布素材从这里取">
-              <Textarea
-                className="textarea draft-textarea"
-                rows={13}
-                maxLength={200000}
-                value={form.body}
-                onChange={(event) => set("body", event.target.value)}
-                placeholder="在这里写开头、正文和结尾。可以先用提纲。"
-              />
-            </Field>
-            <div className="library-editor-side">
+              </div>
+
               {item?.coverUrl ? (
-                <div className="library-editor-cover">
+                <div className="library-studio-cover">
                   <Cover
                     src={item.coverUrl}
                     className="library-cover-img"
@@ -628,66 +665,489 @@ export function LibraryEditor({
                   />
                 </div>
               ) : null}
-              <Field
-                label="来源素材与备注"
-                hint="原帖摘录、案例、参考、待补素材；不会覆盖正式稿件"
-              >
-                <Textarea
-                  rows={item?.coverUrl ? 7 : 10}
-                  maxLength={200000}
-                  value={form.notes}
-                  onChange={(event) => set("notes", event.target.value)}
-                  placeholder="素材、参考、脚本提纲，都可以先记在这里。"
+
+              <Field label="标题">
+                <Input
+                  autoFocus
+                  required
+                  maxLength={200}
+                  placeholder="记录一个值得继续创作的想法"
+                  value={form.title}
+                  onChange={(event) => set("title", event.target.value)}
                 />
               </Field>
+
+              <div className="library-studio-grid-2">
+                <Field label="创作进度">
+                  <Select
+                    value={form.status}
+                    onChange={(event) =>
+                      set("status", event.target.value as LibraryStatus)
+                    }
+                  >
+                    {LIBRARY_STAGES.map((stage) => (
+                      <option key={stage.id} value={stage.id}>
+                        {stage.label}
+                      </option>
+                    ))}
+                    {form.status === "archived" ? (
+                      <option value="archived">已归档</option>
+                    ) : null}
+                  </Select>
+                </Field>
+                <Field label="文件夹">
+                  <Select
+                    value={form.folderId}
+                    onChange={(event) => set("folderId", event.target.value)}
+                  >
+                    <option value="">未分组</option>
+                    {folders.map((folder) => (
+                      <option key={folder.id} value={folder.id}>
+                        {folder.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+
+              <Field label={item?.postId ? "来源平台" : "主目标平台"}>
+                <Select
+                  disabled={!!item?.postId}
+                  value={form.platform}
+                  onChange={(event) => set("platform", event.target.value)}
+                >
+                  <option value="">暂不指定</option>
+                  {Object.entries(PLATFORM_LABELS).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
               <Field label="标签" hint="用逗号或顿号分隔">
                 <Input
                   value={form.tags}
                   onChange={(event) => set("tags", event.target.value)}
-                  placeholder="案例、口播、待补素材"
+                  placeholder="想法、案例、口播、待补素材"
                 />
               </Field>
-            </div>
-          </div>
-          {item ? (
-            <div className="library-version-box">
+
+              <Field label="创作角度">
+                <Textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={form.angle}
+                  onChange={(event) => set("angle", event.target.value)}
+                  placeholder="准备回应什么问题？加入什么自己的经历或观点？"
+                />
+              </Field>
+
+              <Field
+                label="计划发布平台"
+                hint="转为发布任务时自动按各平台字数裁切文案"
+              >
+                <div className="ops-chip-group library-studio-chips">
+                  {PUBLISH_PLATFORMS.map((platform) => (
+                    <PlatformChip
+                      key={platform}
+                      platform={platform}
+                      label={PUBLISH_PLATFORM_LABELS[platform]}
+                      selected={form.targetPlatforms.includes(platform)}
+                      onToggle={() => toggleTargetPlatform(platform)}
+                    />
+                  ))}
+                </div>
+              </Field>
+
+              {item && proposals?.length ? (
+                <section
+                  className="library-proposals"
+                  aria-label="Agent 修改建议"
+                >
+                  <header>
+                    <span className="library-proposals-title">
+                      <SparkleIcon size={15} />
+                      Agent 建议
+                    </span>
+                    <span className="ui-muted">
+                      {proposals.length} 条待确认
+                    </span>
+                  </header>
+                  {proposals.map((proposal) => {
+                    const stale = item.revision !== proposal.baseRevision;
+                    return (
+                      <article className="library-proposal" key={proposal.id}>
+                        <div className="library-proposal-head">
+                          <div>
+                            <strong>
+                              {proposal.summary || "建议修改稿件"}
+                            </strong>
+                            <small>
+                              基于 r{proposal.baseRevision} ·{" "}
+                              {new Date(proposal.createdAt).toLocaleString(
+                                "zh-CN",
+                              )}
+                            </small>
+                          </div>
+                          <div className="ui-actions">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={
+                                proposalBusy !== null ||
+                                busy ||
+                                saveState === "saving"
+                              }
+                              onClick={() => void applyProposal(proposal)}
+                            >
+                              {proposalBusy === proposal.id
+                                ? "应用中…"
+                                : stale
+                                  ? "仍要应用"
+                                  : "应用"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={proposalBusy !== null || busy}
+                              onClick={() => void discardProposal(proposal)}
+                            >
+                              忽略
+                            </Button>
+                          </div>
+                        </div>
+                        {stale ? (
+                          <p className="library-proposal-stale">
+                            稿件已从 r{proposal.baseRevision} 更新到 r
+                            {item.revision}；diff 以当前稿件为基准。
+                          </p>
+                        ) : null}
+                        <ProposalDiff
+                          item={item}
+                          proposal={proposal}
+                          folders={folders}
+                        />
+                      </article>
+                    );
+                  })}
+                </section>
+              ) : null}
+
+              {item ? (
+                <div
+                  className="library-version-box"
+                  style={{ display: "grid", gap: 10 }}
+                >
+                  <button
+                    type="button"
+                    className="ui-text-button"
+                    style={{ justifySelf: "start", textAlign: "left" }}
+                    onClick={() => setPublishOpen((value) => !value)}
+                  >
+                    <PaperPlaneTiltIcon size={15} />
+                    {publishStatus?.linked && publishStatus.episode
+                      ? `发布工程：${publishStatus.episode.id}（${publishStatus.tasks.filter((t) => t.state === "published").length}/${publishStatus.tasks.length} 已发）`
+                      : publishOpen
+                        ? "收起发布工程"
+                        : "生成发布工程 / 多平台素材"}
+                  </button>
+                  {publishOpen ? (
+                    <div style={{ display: "grid", gap: 10, paddingTop: 2 }}>
+                      {publishStatus?.linked && publishStatus.episode ? (
+                        <div style={{ display: "grid", gap: 8 }}>
+                          <div className="ui-muted" style={{ fontSize: 12 }}>
+                            {publishStatus.episode.schedule
+                              ? `定时：${publishStatus.episode.schedule}`
+                              : "未设定时"}
+                            {publishStatus.episode.dir
+                              ? ` · ${publishStatus.episode.dir}`
+                              : " · 仅数据库快照"}
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 5,
+                            }}
+                          >
+                            {publishStatus.tasks.map((task) => (
+                              <span
+                                key={task.platform}
+                                style={{
+                                  fontSize: 11.5,
+                                  padding: "2px 8px",
+                                  borderRadius: 999,
+                                  background: "#fff",
+                                  border: "1px solid var(--line2)",
+                                }}
+                              >
+                                {PUBLISH_PLATFORM_LABELS[
+                                  task.platform as PublishPlatform
+                                ] ?? task.platform}
+                                ：
+                                {PUBLISH_TASK_STATE_LABEL[task.state] ??
+                                  task.state}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="ui-actions" style={{ flexWrap: "wrap" }}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              disabled={publishBusy || busy}
+                              onClick={() => void runPublishPackage("create", true)}
+                            >
+                              {publishBusy ? "同步中…" : "同步最新稿件"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={publishBusy || busy}
+                              onClick={() => void runPublishPackage("preview")}
+                            >
+                              预览素材
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={publishBusy}
+                              onClick={() => void refreshPublishStatus()}
+                            >
+                              刷新
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                const targetId = publishStatus.episode!.id;
+                                onClose();
+                                navigate(
+                                  `/publishing?view=${encodeURIComponent(`#/ep/${targetId}`)}`,
+                                );
+                              }}
+                            >
+                              <ArrowSquareOutIcon size={14} />
+                              详情
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ display: "grid", gap: 8 }}>
+                          <Field label="定时发布（可选）">
+                            <Input
+                              type="datetime-local"
+                              value={pkgSchedule}
+                              onChange={(event) =>
+                                setPkgSchedule(event.target.value)
+                              }
+                            />
+                          </Field>
+                          <div className="ui-actions">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={publishBusy || busy}
+                              onClick={() => void runPublishPackage("preview")}
+                            >
+                              {publishBusy ? "生成中…" : "预览文案"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              disabled={publishBusy || busy}
+                              onClick={() => void runPublishPackage("create")}
+                            >
+                              {publishBusy ? "创建中…" : "转为发布任务"}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                      {publishPreview ? (
+                        <div style={{ display: "grid", gap: 6 }}>
+                          {publishPreview.suggestedDir ? (
+                            <div
+                              className="ui-muted"
+                              style={{ fontSize: 11.5, wordBreak: "break-all" }}
+                            >
+                              目录：{publishPreview.suggestedDir}
+                            </div>
+                          ) : publishPreview.rootPathConfigured === false ? (
+                            <div className="ui-muted" style={{ fontSize: 11.5 }}>
+                              未配置工程根目录，将仅写入数据库快照。
+                            </div>
+                          ) : null}
+                          {publishPreview.warnings.length ? (
+                            <ul
+                              style={{
+                                margin: 0,
+                                paddingLeft: 16,
+                                fontSize: 11.5,
+                                color: "var(--warn, #b45309)",
+                              }}
+                            >
+                              {publishPreview.warnings.map((warning, idx) => (
+                                <li key={idx}>{warning}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}
+                          >
+                            <span className="ui-muted" style={{ fontSize: 11.5 }}>
+                              发布素材.md（{publishPreview.platforms.length} 平台）
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void copyPreviewMarkdown()}
+                            >
+                              <CopyIcon size={13} />
+                              复制
+                            </Button>
+                          </div>
+                          <pre
+                            style={{
+                              margin: 0,
+                              padding: 9,
+                              maxHeight: 180,
+                              overflow: "auto",
+                              fontSize: 11.5,
+                              lineHeight: 1.5,
+                              whiteSpace: "pre-wrap",
+                              borderRadius: 8,
+                              border: "1px solid var(--line)",
+                              background: "#fff",
+                            }}
+                          >
+                            {publishPreview.markdown}
+                          </pre>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {item ? (
+                <div className="library-version-box">
+                  <button
+                    type="button"
+                    className="ui-text-button"
+                    onClick={() => void openVersions()}
+                  >
+                    <ArrowCounterClockwiseIcon size={15} />
+                    {versionsOpen ? "收起版本历史" : "版本历史"}
+                  </button>
+                  {versionsOpen ? (
+                    versions === null ? (
+                      <p className="ui-muted">加载版本…</p>
+                    ) : versions.length ? (
+                      <div className="library-version-list">
+                        {versions.map((version) => (
+                          <div key={version.id}>
+                            <span>
+                              r{version.revision} · {version.source} ·{" "}
+                              {new Date(version.createdAt).toLocaleString(
+                                "zh-CN",
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              className="ui-text-button"
+                              disabled={busy}
+                              onClick={() => void restore(version)}
+                            >
+                              恢复
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="ui-muted">还没有历史版本。</p>
+                    )
+                  ) : null}
+                </div>
+              ) : null}
+            </FieldGroup>
+          </aside>
+
+          <section className="library-studio-main" aria-label="Markdown 编辑器">
+            <div className="library-studio-tabs" role="tablist">
               <button
                 type="button"
-                className="ui-text-button"
-                onClick={() => void openVersions()}
+                role="tab"
+                aria-selected={editorTab === "body"}
+                className={`library-studio-tab${editorTab === "body" ? " is-active" : ""}`}
+                onClick={() => setEditorTab("body")}
               >
-                <ArrowCounterClockwiseIcon size={15} />
-                {versionsOpen ? "收起版本历史" : "版本历史"}
+                正文与想法
               </button>
-              {versionsOpen ? (
-                versions === null ? (
-                  <p className="ui-muted">加载版本…</p>
-                ) : versions.length ? (
-                  <div className="library-version-list">
-                    {versions.map((version) => (
-                      <div key={version.id}>
-                        <span>
-                          r{version.revision} · {version.source} ·{" "}
-                          {new Date(version.createdAt).toLocaleString("zh-CN")}
-                        </span>
-                        <button
-                          type="button"
-                          className="ui-text-button"
-                          disabled={busy}
-                          onClick={() => void restore(version)}
-                        >
-                          恢复
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="ui-muted">还没有历史版本。</p>
-                )
-              ) : null}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editorTab === "notes"}
+                className={`library-studio-tab${editorTab === "notes" ? " is-active" : ""}`}
+                onClick={() => setEditorTab("notes")}
+              >
+                来源素材与备注
+                {form.notes.trim() ? (
+                  <small>{form.notes.trim().length}</small>
+                ) : null}
+              </button>
+              <span className="library-studio-tab-hint">
+                {form.title.trim() || "未命名内容"}
+              </span>
             </div>
-          ) : null}
-          <div className="ui-form-footer">
+
+            <div className="library-studio-editor-wrap">
+              {editorTab === "body" ? (
+                <MarkdownEditor
+                  key="body-pane"
+                  ariaLabel="正文与想法"
+                  fillHeight
+                  value={form.body}
+                  onChange={(next) => set("body", next)}
+                  onUploadImage={uploadImage}
+                  placeholder="直接写下你的想法、提纲或完整稿件，支持 # 标题、**加粗**、- 列表、- [ ] 待办，Ctrl+V 可直接粘贴或拖拽图片…"
+                />
+              ) : (
+                <MarkdownEditor
+                  key="notes-pane"
+                  ariaLabel="来源素材与备注"
+                  fillHeight
+                  value={form.notes}
+                  onChange={(next) => set("notes", next)}
+                  onUploadImage={uploadImage}
+                  placeholder="原帖摘录、参考案例、灵感碎片或截图，不会覆盖正式正文…"
+                />
+              )}
+            </div>
+          </section>
+        </div>
+
+        <footer className="library-studio-footer">
+          {item ? (
+            <Button
+              type="button"
+              variant="danger"
+              disabled={busy || publishBusy}
+              onClick={() => void removeItem()}
+            >
+              <TrashIcon size={14} />
+              删除
+            </Button>
+          ) : (
+            <span className="ui-muted" style={{ fontSize: 12 }}>
+              创建后自动开启版本记录与实时保存
+            </span>
+          )}
+          <div className="ui-actions" style={{ marginLeft: "auto" }}>
             <Button type="button" disabled={busy} onClick={() => void close()}>
               关闭
             </Button>
@@ -705,7 +1165,7 @@ export function LibraryEditor({
               </Button>
             )}
           </div>
-        </FieldGroup>
+        </footer>
       </form>
     </Panel>
   );

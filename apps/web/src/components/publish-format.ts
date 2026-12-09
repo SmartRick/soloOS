@@ -14,9 +14,11 @@ export function fmt(value: number): string {
 }
 
 export function coverUrl(episode: LegacyPublishEpisode): string {
-  const key = episode.covers.includes("4x3")
-    ? "4x3"
-    : (episode.covers[0] ?? "");
+  const key = episode.covers.includes("3x4")
+    ? "3x4"
+    : episode.covers.includes("4x3")
+      ? "4x3"
+      : (episode.covers[0] ?? "");
   return `/api/publish/episodes/${encodeURIComponent(episode.id)}/cover?k=${encodeURIComponent(key)}&v=${encodeURIComponent(episode.coverVer)}`;
 }
 

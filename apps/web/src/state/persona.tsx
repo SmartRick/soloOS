@@ -7,6 +7,7 @@ const STORAGE_KEY = "maitian.currentPersona";
 
 export function PersonaProvider({ children }: { children: ReactNode }) {
   const [personas, setPersonas] = useState<Persona[]>([]);
+  const personasRef = useRef<Persona[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const currentRef = useRef<string | null>(null);
   const storageRef = useRef(STORAGE_KEY);
@@ -21,6 +22,7 @@ export function PersonaProvider({ children }: { children: ReactNode }) {
       const [result, health] = await Promise.all([api.personas(), api.health()]);
       const key = `${STORAGE_KEY}.${health.demo ? "demo" : "live"}`;
       const stored = localStorage.getItem(key) ?? localStorage.getItem(STORAGE_KEY);
+      personasRef.current = result.items;
       setPersonas(result.items);
       setError(null);
       const next = selectAvailablePersona(result.items, currentRef.current, stored);
@@ -58,11 +60,11 @@ export function PersonaProvider({ children }: { children: ReactNode }) {
   }, [reload]);
 
   const select = useCallback((id: string) => {
-    if (!personas.some((item) => item.id === id)) { void reload(); return; }
+    if (!personasRef.current.some((item) => item.id === id)) { void reload(); return; }
     currentRef.current = id;
     setCurrentId(id);
     localStorage.setItem(storageRef.current, id);
-  }, [personas, reload]);
+  }, [reload]);
 
   const current = useMemo(() => personas.find((persona) => persona.id === currentId) ?? null, [personas, currentId]);
 

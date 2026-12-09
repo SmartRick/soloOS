@@ -1,5 +1,9 @@
 import type {
+  AgentReference,
+  AgentReferenceType,
+  AgentRunSnapshot,
   BenchmarkAccount,
+  Conversation,
   LibraryFolder,
   ContentAnalysis,
   LibraryItem,
@@ -12,6 +16,7 @@ import type {
   Platform,
   Post,
   PostAuthor,
+  PublishPlatform,
   Recommendation,
 } from "@maitian/shared";
 
@@ -142,7 +147,115 @@ export interface Health {
   agentConfigured: boolean;
   personas: number;
   dataDir: string;
+  mcp?: {
+    url: string;
+    tokenRequired: boolean;
+  };
   time: string;
+}
+
+export interface AgentRunItem {
+  id: string;
+  personaId: string | null;
+  goal: string;
+  messages: unknown[];
+  toolCalls: unknown[];
+  result: string;
+  status: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AttachmentRecord {
+  id: string;
+  personaId: string;
+  conversationId: string;
+  name: string;
+  mime: string;
+  bytes: number;
+  sha256: string;
+  createdAt: string;
+  url: string;
+}
+
+export interface PublishEpisodeMediaItem {
+  name: string;
+  rel: string;
+  kind: "video" | "subtitle" | "cover";
+  slot: string;
+  platform?: string;
+  bytes: number;
+  updatedAt: string;
+  mode?: "copy" | "hardlink" | "symlink" | "reference";
+  sourcePath?: string;
+}
+
+export interface PublishAiCopyTitleOption {
+  text: string;
+  angle: string;
+  reason: string;
+}
+
+export interface PublishAiCopyResult {
+  model: string;
+  platform: string;
+  platformLabel: string;
+  style: string;
+  usedCover: boolean;
+  titles: PublishAiCopyTitleOption[];
+  body: string;
+  tags: string[];
+}
+
+export interface PublishAutostartStatus {
+  supported: boolean;
+  platform: string;
+  installed: boolean;
+  state: string;
+  scriptPath: string;
+  command: string;
+  detail: string;
+  ok?: boolean;
+  output?: string;
+}
+
+export interface RuntimeConfigView {
+  demo: boolean;
+  datax: {
+    apiKeyConfigured: boolean;
+    apiKeyMasked: string;
+    apiKeySource: "override" | "env" | "none";
+    baseUrl: string;
+    dailyBudgetUsd: number;
+    minIntervalMs: number;
+    timeoutMs: number;
+  };
+  agent: {
+    configured: boolean;
+    provider: string;
+    model: string;
+    baseUrl: string;
+    apiFormat: string;
+    apiKeyConfigured: boolean;
+    apiKeyMasked: string;
+    apiKeySource: "override" | "env" | "none";
+  };
+  mcp: {
+    url: string;
+    tokenRequired: boolean;
+    tokenMasked: string;
+    tokenSource: "override" | "env" | "none";
+  };
+  attachments: {
+    maxTotalMb: number;
+    maxConversationMb: number;
+    maxFileMb: number;
+  };
 }
 
 export interface BenchmarkAddResult {
@@ -159,14 +272,64 @@ export interface BenchmarkSyncResult {
   tier: string;
 }
 
+export interface ContentRewriteDraft {
+  id: string;
+  version: number;
+  mode: "generate" | "refine";
+  style: string;
+  targetPlatform: string;
+  instruction: string;
+  title: string;
+  hook: string;
+  body: string;
+  tags: string[];
+  changeNotes: string[];
+  model: string;
+  createdAt: string;
+}
+
+export interface BatchAnalyzeResult {
+  total: number;
+  queued: number;
+  completedNow: number;
+  skipped: number;
+  jobIds: string[];
+}
+
+export interface PublishReadinessItem {
+  id: string;
+  level: "error" | "warn" | "ok";
+  label: string;
+  detail: string;
+  section: "media" | "copy" | "platforms" | "system";
+  platform?: string;
+}
+
+export interface PublishEpisodeReadiness {
+  ready: boolean;
+  errorCount: number;
+  warnCount: number;
+  pluginInstalled: boolean;
+  builtinPluginAvailable: boolean;
+  hasDir: boolean;
+  hasVideo: boolean;
+  hasCover: boolean;
+  activePlatformCount: number;
+  items: PublishReadinessItem[];
+}
+
 export interface RecommendationWithPost extends Recommendation {
   post: Post | null;
+  analysisStatus?: "done" | "running" | "failed" | "none";
+  analysisMode?: string;
 }
 
 export interface ContentDetailData {
   post: Post;
   author: PostAuthor | null;
   analysis: ContentAnalysis | null;
+  rewrites?: ContentRewriteDraft[];
+  galleryUrls?: string[];
   libraryItem: LibraryItem | null;
   media: MediaAsset[];
   history: Array<{
@@ -203,6 +366,7 @@ export interface DiscoverResult {
   recommendations: number;
   day: string;
   sources: string[];
+  analyzed?: BatchAnalyzeResult;
 }
 
 export interface Job {
@@ -285,12 +449,6 @@ export interface LegacyPublishReview {
     rows: Array<{ p: string; views: number }>;
   } | null;
   fans: number;
-  conv: {
-    reg: number | null;
-    vip: number | null;
-    orders: number | null;
-    revenue: number | null;
-  } | null;
 }
 
 export interface LegacyPublishEpisode {
@@ -309,10 +467,6 @@ export interface LegacyPublishEpisode {
   tasks: LegacyPublishTask[];
   views: number;
   inter: number;
-  campaign: string;
-  siteOn: boolean;
-  siteSalesOnly: boolean;
-  siteName: string;
   platforms: string[];
 }
 
@@ -350,10 +504,129 @@ export interface LegacyPublishEpisodeDetail extends LegacyPublishEpisode {
   files: string[];
 }
 
+export interface LibraryPublishEpisodeRef {
+  id: string;
+  episode: number | null;
+  name: string;
+  dir: string;
+  schedule: string | null;
+  createdAt: string;
+  libraryItemId: number | null;
+}
+
+export interface LibraryPublishTaskRef {
+  episodeId: string;
+  platform: string;
+  state: string;
+  detail: string;
+  url: string | null;
+  updatedAt: string;
+  publishedAt: string | null;
+  publishedTitle: string | null;
+}
+
+export interface LibraryPublishPackageResponse {
+  id: string;
+  slug: string;
+  schedule: string | null;
+  platforms: PublishPlatform[];
+  markdown: string;
+  publishJson: Record<string, unknown>;
+  warnings: string[];
+  dirName?: string;
+  suggestedDir?: string;
+  rootPathConfigured?: boolean;
+  existingEpisode?: {
+    episode: LibraryPublishEpisodeRef;
+    tasks: LibraryPublishTaskRef[];
+  } | null;
+  existed?: boolean;
+  updated?: boolean;
+  filesWritten?: boolean;
+  dir?: string;
+  episode?: LibraryPublishEpisodeRef;
+  tasks?: LibraryPublishTaskRef[];
+  item?: LibraryItem | null;
+}
+
+export interface PublishReviewTextResponse {
+  age?: number;
+  views?: number;
+  text: string;
+  [key: string]: unknown;
+}
+
+export interface InsightItem {
+  id: number;
+  personaId: string;
+  kind: string;
+  statement: string;
+  evidence: Record<string, unknown>;
+  confidence: number | null;
+  source: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+}
+
 export interface LegacyPublishWidgetGuide {
   enabled: boolean;
   code: string;
   html: string;
+}
+
+export type PublishScheduleRule =
+  | { mode: "interval"; minutes: number }
+  | { mode: "daily"; times: string[] };
+
+export interface PublishSchedules {
+  daemon: PublishScheduleRule;
+}
+
+export interface PublishValidateResult {
+  mode: "plugin" | "offline";
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  text: string;
+  pluginInstalled: boolean;
+  hasDir: boolean;
+}
+
+export interface StandalonePublishPackageResponse {
+  id: string;
+  slug: string;
+  schedule: string | null;
+  platforms: PublishPlatform[];
+  markdown: string;
+  publishJson: Record<string, unknown>;
+  warnings: string[];
+  dirName?: string;
+  suggestedDir?: string;
+  rootPathConfigured?: boolean;
+  rootPathExists?: boolean;
+  filesWritten?: boolean;
+  dir?: string;
+  episode?: LibraryPublishEpisodeRef;
+  tasks?: LibraryPublishTaskRef[];
+}
+
+export interface PublishArchiveNotesView {
+  source: "snapshot" | "project" | "record";
+  defaults: {
+    series: string;
+    episode: number | null;
+    notes: string;
+  };
+  series: string;
+  episode: number | null;
+  notes: string;
+  platforms: Array<{
+    id: string;
+    name: string;
+    original: { title: string; body: string; tags: string };
+    edits: { title?: string; body?: string; tags?: string };
+  }>;
+  revision: string;
 }
 
 export interface LegacyPublishSystem {
@@ -369,29 +642,12 @@ export interface LegacyPublishSystem {
     startedAt?: string;
     endedAt?: string;
   }>;
-  siteOn: boolean;
-  siteName: string;
-  siteSalesOnly: boolean;
-  siteError: string;
   integrations: {
+    schedules?: PublishSchedules;
     feishu: {
       webhook: string;
       login: boolean;
       lastTest: { ok?: boolean; error?: string; ts?: string } | null;
-    };
-    site: {
-      enabled: boolean;
-      salesOnly: boolean;
-      shopName: string;
-      name: string;
-      base: string;
-      adminPath: string;
-      coursesApi: string;
-      dashboardApi: string;
-      coursePath: string;
-      logo: string;
-      lastTest: { ok?: boolean; error?: string; ts?: string } | null;
-      summary: { reg: number; revenue: number } | null;
     };
   };
   bilibiliAccounts: Array<{
@@ -400,17 +656,6 @@ export interface LegacyPublishSystem {
     uid: string;
     enabled: boolean;
   }>;
-  now: string;
-}
-
-export interface LegacyPublishConvert {
-  episodes: LegacyPublishEpisode[];
-  siteOn: boolean;
-  siteSalesOnly: boolean;
-  siteName: string;
-  siteLogo: boolean;
-  learn: string;
-  site: LegacyPublishBoard["site"];
   now: string;
 }
 
@@ -431,9 +676,6 @@ export interface LegacyPublishTraffic {
     views: number | null;
   }>;
   platforms: string[];
-  siteOn: boolean;
-  siteSalesOnly: boolean;
-  siteName: string;
   accountTraffic: LegacyPublishAccountTraffic | null;
   accountError: string;
   now: string;
@@ -478,46 +720,10 @@ export interface LegacyPublishAccountTraffic {
 
 export interface LegacyPublishBoard {
   name: string;
-  siteOn: boolean;
-  siteSalesOnly: boolean;
-  siteName: string;
-  siteLogo: boolean;
   learn: string;
   driver: string;
   episodes: LegacyPublishEpisode[];
   actions: Array<{ type: string; done?: boolean; startedAt?: string }>;
-  site: {
-    days: Array<{
-      day: string;
-      reg: number | null;
-      vip: number | null;
-      orders: number | null;
-      revenue: number | null;
-      refund: number | null;
-      paidUsers: number | null;
-      visitors: number | null;
-    }>;
-    channels: Array<{
-      source: string;
-      label: string;
-      reg: number | null;
-      vip: number | null;
-      orders: number | null;
-      revenue: number | null;
-      updatedAt: string;
-    }>;
-    campaigns: Array<{
-      campaign: string;
-      sources: string;
-      reg: number | null;
-      vip: number | null;
-      orders: number | null;
-      revenue: number | null;
-      updatedAt: string;
-    }>;
-    campaignsOn: boolean;
-    sales?: LegacyPublishSalesSummary;
-  };
   metrics: Array<{
     day: string;
     episode_id: string;
@@ -553,9 +759,26 @@ export interface LegacyPublishBoard {
   health: {
     webOnly: boolean;
     nas: boolean;
+    rootPath: string;
+    resolvedRootPath?: string;
+    plugin: {
+      installed: boolean;
+      source: "store" | "local" | null;
+      dir?: string | null;
+      version: string | null;
+      storeUrl: string;
+      builtinDir?: string | null;
+      builtinVersion?: string | null;
+    };
+    driver: string;
     chrome: boolean;
     metricsDay: string;
     doctorDay: string;
+    onboarding?: {
+      intent: "monitor" | "publish";
+      platforms: string[];
+      completed?: boolean;
+    } | null;
     platforms: Array<{
       id: string;
       name: string;
@@ -568,41 +791,12 @@ export interface LegacyPublishBoard {
   now: string;
 }
 
-export interface LegacyPublishSalesSummary {
-  today: string;
-  syncedAt: string | null;
-  error: string;
-  periods: {
-    today: LegacyPublishSalesPeriod;
-    week: LegacyPublishSalesPeriod;
-    month: LegacyPublishSalesPeriod;
-  };
-  trend: Array<{
-    day: string;
-    orders: number | null;
-    revenue: number | null;
-    refund: number | null;
-    provisional: boolean;
-  }>;
-  recentOrders: Array<{
-    id: string;
-    title: string;
-    amount: number | null;
-    status: string;
-    time: string | null;
-    kind: string | null;
-  }>;
-  ordersSyncedAt: string | null;
-  ordersError: string;
-}
-
-export interface LegacyPublishSalesPeriod {
-  days: number;
-  complete: boolean;
-  orders: number | null;
-  revenue: number | null;
-  refund: number | null;
-  net: number | null;
+export interface AgentReferenceCandidate {
+  type: AgentReferenceType;
+  id: string;
+  label: string;
+  description: string;
+  meta: string;
 }
 
 export interface ContentImportResult {
@@ -620,7 +814,10 @@ export interface ContentImportResult {
 export const api = {
   health: () => request<Health>("/api/health"),
 
-  personas: () => request<{ items: Persona[] }>("/api/personas"),
+  personas: (includeArchived = false) =>
+    request<{ items: Persona[] }>(
+      `/api/personas${includeArchived ? "?includeArchived=1" : ""}`,
+    ),
   createPersona: (input: PersonaInput) =>
     request<Persona>("/api/personas", {
       method: "POST",
@@ -634,6 +831,10 @@ export const api = {
   archivePersona: (id: string) =>
     request<void>(`/api/personas/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+  restorePersona: (id: string) =>
+    request<Persona>(`/api/personas/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
     }),
 
   accounts: (personaId: string) =>
@@ -732,12 +933,23 @@ export const api = {
       `/api/personas/${encodeURIComponent(personaId)}/recommendations?${search.toString()}`,
     );
   },
-  discover: (personaId: string, platforms?: Platform[]) =>
+  discover: (personaId: string, platforms?: Platform[], autoAnalyze = true) =>
     request<DiscoverResult>(
       `/api/personas/${encodeURIComponent(personaId)}/discover`,
       {
         method: "POST",
-        body: JSON.stringify({ platforms }),
+        body: JSON.stringify({ platforms, autoAnalyze }),
+      },
+    ),
+  analyzeRecommendationsBatch: (
+    personaId: string,
+    input: { ids?: number[]; day?: string; force?: boolean } = {},
+  ) =>
+    request<BatchAnalyzeResult>(
+      `/api/personas/${encodeURIComponent(personaId)}/recommendations/analyze-batch`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
       },
     ),
   setRecommendationStatus: (
@@ -751,12 +963,14 @@ export const api = {
 
   calls: (params?: {
     capability?: string;
+    status?: string;
     q?: string;
     limit?: number;
     offset?: number;
   }) => {
     const search = new URLSearchParams();
     if (params?.capability) search.set("capability", params.capability);
+    if (params?.status) search.set("status", params.status);
     if (params?.q) search.set("q", params.q);
     if (params?.limit) search.set("limit", String(params.limit));
     if (params?.offset) search.set("offset", String(params.offset));
@@ -764,8 +978,24 @@ export const api = {
       `/api/archive/calls?${search.toString()}`,
     );
   },
-  media: (limit = 50) =>
-    request<{ items: MediaAsset[] }>(`/api/archive/media?limit=${limit}`),
+  deleteCall: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/archive/calls/${id}`, {
+      method: "DELETE",
+    }),
+  cleanupCalls: (olderThanDays = 30) =>
+    request<{ removed: number; filesRemoved: number; cutoff: string }>(
+      "/api/archive/cleanup",
+      { method: "POST", body: JSON.stringify({ olderThanDays }) },
+    ),
+  media: (limit = 50, offset = 0) =>
+    request<{ items: MediaAsset[] }>(
+      `/api/archive/media?limit=${limit}&offset=${offset}`,
+    ),
+  deleteMedia: (id: number) =>
+    request<{ deleted: boolean; id: number; bytes: number }>(
+      `/api/archive/media/${id}`,
+      { method: "DELETE" },
+    ),
   archiveMedia: (
     platform: Platform,
     postId: string,
@@ -775,11 +1005,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ platform, postId, kind }),
     }),
-  spend: () =>
+  spend: (day?: string) =>
     request<{
       totalUsd: number;
       byCapability: Array<{ capability: string; calls: number; usd: number }>;
-    }>("/api/archive/spend"),
+    }>(
+      `/api/archive/spend${day ? `?day=${encodeURIComponent(day)}` : ""}`,
+    ),
 
   library: (personaId: string, params?: { status?: string; kind?: string }) => {
     const search = new URLSearchParams();
@@ -806,6 +1038,80 @@ export const api = {
   libraryItem: (personaId: string, id: number) =>
     request<LibraryItem>(
       `/api/personas/${encodeURIComponent(personaId)}/library/${id}`,
+    ),
+  deleteLibraryItem: (personaId: string, id: number) =>
+    request<void>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${id}`,
+      { method: "DELETE" },
+    ),
+  libraryPublishStatus: (personaId: string, id: number) =>
+    request<{
+      linked: boolean;
+      episode: LibraryPublishEpisodeRef | null;
+      tasks: LibraryPublishTaskRef[];
+    }>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${id}/publish-status`,
+    ),
+  libraryPublishPackage: (
+    personaId: string,
+    id: number,
+    input: {
+      mode: "preview" | "create";
+      forceUpdate?: boolean;
+      platforms?: PublishPlatform[];
+      episode?: number | null;
+      series?: string;
+      schedule?: string | null;
+      dirName?: string;
+      writeFiles?: boolean;
+    },
+  ) =>
+    request<LibraryPublishPackageResponse>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/${id}/publish-package`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  insights: (personaId: string, params?: { q?: string; limit?: number }) => {
+    const search = new URLSearchParams();
+    if (params?.q) search.set("q", params.q);
+    if (params?.limit) search.set("limit", String(params.limit));
+    return request<{ items: InsightItem[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/insights?${search.toString()}`,
+    );
+  },
+  createInsight: (input: {
+    personaId: string;
+    kind?: string;
+    statement: string;
+    evidence?: Record<string, unknown>;
+    confidence?: number;
+    source?: string;
+  }) =>
+    request<InsightItem>("/api/insights", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateInsight: (
+    personaId: string,
+    id: number,
+    patch: {
+      kind?: string;
+      statement?: string;
+      confidence?: number | null;
+      evidence?: Record<string, unknown>;
+    },
+  ) =>
+    request<InsightItem>(
+      `/api/personas/${encodeURIComponent(personaId)}/insights/${id}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  deleteInsight: (personaId: string, id: number) =>
+    request<void>(
+      `/api/personas/${encodeURIComponent(personaId)}/insights/${id}`,
+      { method: "DELETE" },
+    ),
+  agentRuns: (personaId: string, limit = 50) =>
+    request<{ items: AgentRunItem[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/runs?limit=${limit}`,
     ),
   libraryVersions: (personaId: string, id: number) =>
     request<{ items: LibraryVersion[] }>(
@@ -890,8 +1196,6 @@ export const api = {
     request<LegacyPublishBoard>("/api/publish/legacy/board"),
   publishLegacyTraffic: () =>
     request<LegacyPublishTraffic>("/api/publish/legacy/traffic"),
-  publishLegacyConvert: () =>
-    request<LegacyPublishConvert>("/api/publish/legacy/convert"),
   publishLegacySystem: () =>
     request<LegacyPublishSystem>("/api/publish/legacy/system"),
   publishSyncEpisode: (id: string, platforms?: string[]) =>
@@ -908,18 +1212,29 @@ export const api = {
       `/api/publish/episodes/${encodeURIComponent(id)}/metrics`,
       { method: "POST" },
     ),
-  publishTestSite: (fields: {
-    base?: string;
-    adminPath?: string;
-    dashboardApi?: string;
-  }) =>
-    request<{
-      ok: boolean;
-      error?: string;
-      summary?: { reg: number; revenue: number };
-    }>("/api/publish/site/test",
-      { method: "POST", body: JSON.stringify(fields) },
+  publishValidateEpisode: (id: string) =>
+    request<PublishValidateResult>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/validate`,
+      { method: "POST" },
     ),
+  publishCreatePackage: (input: {
+    mode: "preview" | "create";
+    title?: string;
+    angle?: string;
+    body?: string;
+    notes?: string;
+    tags?: string[];
+    platforms?: PublishPlatform[];
+    episode?: number | null;
+    series?: string;
+    schedule?: string | null;
+    dirName?: string;
+    writeFiles?: boolean;
+  }) =>
+    request<StandalonePublishPackageResponse>("/api/publish/packages", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   publishSubmit: (id: string, platform: string) =>
     request<{ state: string; detail: string; url: string | null }>(
       "/api/publish/submit",
@@ -949,22 +1264,15 @@ export const api = {
         body: JSON.stringify({ dir, ...options }),
       },
     ),
-  publishSyncSales: () =>
-    request<{
-      days: number;
-      today: string;
-      orders: number;
-      error: string;
-    }>("/api/publish/sales/sync", { method: "POST" }),
-  publishSyncSite: () =>
-    request<{
-      days: number;
-      channels: number;
-      campaigns: number;
-      campaignsOn: boolean;
-    }>("/api/publish/site/sync", { method: "POST" }),
   publishCollectAccountTraffic: (skip?: string[]) =>
-    request<Array<{ id: string; count?: number; error?: string }>>(
+    request<
+      Array<{
+        id: string;
+        count?: number;
+        matched?: number;
+        error?: string;
+      }>
+    >(
       "/api/publish/account-traffic",
       { method: "POST", body: JSON.stringify({ skip }) },
     ),
@@ -1000,6 +1308,130 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ id }),
     }),
+  publishOpenPluginStore: () =>
+    request<{ url: string }>("/api/publish/plugin/open-store", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  publishUseBuiltinPlugin: () =>
+    request<{
+      ok: boolean;
+      plugin: { source: "store" | "local" | null; dir?: string; version?: string | null };
+      builtin: { dir: string; version: string | null; kind: "dist" | "src" };
+      settings: Record<string, unknown>;
+    }>("/api/publish/plugin/use-builtin", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  pickSystemPath: (
+    input: {
+      mode?: "directory" | "file";
+      title?: string;
+      initialPath?: string;
+      filters?: Array<{ name: string; extensions: string[] }>;
+    },
+    signal?: AbortSignal,
+  ) =>
+    request<{ cancelled: boolean; path: string | null }>("/api/system/pick-path", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    }),
+  cancelSystemPathPick: () =>
+    request<{ cancelled: boolean }>("/api/system/pick-path/cancel", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  publishMatchAccountLinks: () =>
+    request<{
+      matched: number;
+      items: Array<{
+        episodeId: string;
+        episodeName: string;
+        platform: string;
+        url: string;
+        videoTitle: string;
+        score: number;
+        deltaHours: number | null;
+      }>;
+    }>("/api/publish/match-account-links", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  agentReferences: (
+    personaId: string,
+    params: { q?: string; type?: AgentReferenceType; limit?: number } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.q) query.set("q", params.q);
+    if (params.type) query.set("type", params.type);
+    if (params.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    return request<{
+      items: AgentReferenceCandidate[];
+      counts: Record<AgentReferenceType, number>;
+    }>(
+      `/api/personas/${encodeURIComponent(personaId)}/agent/references${qs ? `?${qs}` : ""}`,
+    );
+  },
+  runningConversations: (personaId: string) =>
+    request<{ conversationIds: string[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/running`,
+    ),
+  startConversationRun: (
+    personaId: string,
+    conversationId: string,
+    input: {
+      content?: string;
+      images?: string[];
+      references?: AgentReference[];
+      contentId?: number;
+      regenerate?: boolean;
+    },
+  ) =>
+    request<{ run: AgentRunSnapshot; conversation: Conversation }>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/runs`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  activeConversationRun: (personaId: string, conversationId: string) =>
+    request<{ run: AgentRunSnapshot | null }>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/runs/active`,
+    ),
+  cancelConversationRun: (personaId: string, conversationId: string) =>
+    request<{ cancelled: boolean; run: AgentRunSnapshot | null }>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/runs/cancel`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  answerConversationCard: (
+    personaId: string,
+    conversationId: string,
+    cardId: string,
+    input: {
+      selectedIds: string[];
+      selectedLabels: string[];
+      customText?: string;
+      answeredAt?: string;
+    },
+  ) =>
+    request<Conversation>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/cards/${encodeURIComponent(cardId)}/answer`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  answerConversationCards: (
+    personaId: string,
+    conversationId: string,
+    answers: Array<{
+      cardId: string;
+      selectedIds: string[];
+      selectedLabels: string[];
+      customText?: string;
+      answeredAt?: string;
+    }>,
+  ) =>
+    request<Conversation>(
+      `/api/personas/${encodeURIComponent(personaId)}/conversations/${encodeURIComponent(conversationId)}/cards/answer`,
+      { method: "POST", body: JSON.stringify({ answers }) },
+    ),
   publishLegacyWidget: (base: string) =>
     request<LegacyPublishWidgetGuide>(
       `/api/publish/legacy/widget?base=${encodeURIComponent(base)}`,
@@ -1013,6 +1445,247 @@ export const api = {
       "/api/publish/settings",
       { method: "PUT", body: JSON.stringify(patch) },
     ),
+  publishSchedules: () => request<PublishSchedules>("/api/publish/schedules"),
+  savePublishSchedules: (
+    schedules: PublishSchedules,
+    expectedSchedules?: PublishSchedules,
+  ) =>
+    request<PublishSchedules>("/api/publish/schedules", {
+      method: "POST",
+      body: JSON.stringify({ schedules, expectedSchedules }),
+    }),
+  publishArchiveNotes: (id: string) =>
+    request<PublishArchiveNotesView>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/archive-notes`,
+    ),
+  savePublishArchiveNotes: (
+    id: string,
+    revision: string,
+    changes: Record<string, unknown>,
+  ) =>
+    request<PublishArchiveNotesView>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/archive-notes`,
+      {
+        method: "POST",
+        body: JSON.stringify({ revision, changes }),
+      },
+    ),
+  updatePublishEpisode: (
+    id: string,
+    patch: {
+      name?: string;
+      episode?: number | null;
+      schedule?: string | null;
+      dir?: string;
+      series?: string | null;
+    },
+  ) =>
+    request<LibraryPublishEpisodeRef>(
+      `/api/publish/episodes/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  publishEpisodeReadiness: (id: string) =>
+    request<PublishEpisodeReadiness>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/readiness`,
+    ),
+  updatePublishEpisodeCopy: (
+    id: string,
+    input: {
+      name?: string;
+      schedule?: string | null;
+      platforms?: Record<
+        string,
+        { title?: string; body?: string; tags?: string[]; skip?: boolean }
+      >;
+    },
+  ) =>
+    request<{
+      episode: LegacyPublishEpisodeDetail;
+      readiness: PublishEpisodeReadiness;
+    }>(`/api/publish/episodes/${encodeURIComponent(id)}/copy`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  publishEpisodeMediaFileUrl: (id: string, rel: string, version?: string) => {
+    const qs = new URLSearchParams({ rel });
+    if (version) qs.set("v", version);
+    return `${BASE}/api/publish/episodes/${encodeURIComponent(id)}/media/file?${qs.toString()}`;
+  },
+  publishEpisodeMedia: (id: string) =>
+    request<{
+      hasDir: boolean;
+      dir: string;
+      rootReady: boolean;
+      items: PublishEpisodeMediaItem[];
+    }>(`/api/publish/episodes/${encodeURIComponent(id)}/media`),
+  linkPublishEpisodeMedia: (
+    id: string,
+    input: {
+      path: string;
+      kind: "video" | "video_ig" | "subtitle" | "cover";
+      slot?: string;
+      platform?: string;
+    },
+  ) =>
+    request<{
+      linked: string;
+      mode: "hardlink" | "symlink" | "reference";
+      sourcePath: string;
+      dir: string;
+      items: PublishEpisodeMediaItem[];
+    }>(`/api/publish/episodes/${encodeURIComponent(id)}/media/link`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  generatePublishEpisodeAiCopy: (
+    id: string,
+    input: {
+      platform?: string;
+      topic?: string;
+      currentTitle?: string;
+      currentBody?: string;
+      currentTags?: string[];
+      style?: "balanced" | "hook" | "dry_goods" | "story" | "review" | "casual";
+      personaId?: string;
+      count?: number;
+      excludeTitles?: string[];
+    },
+  ) =>
+    request<PublishAiCopyResult>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/ai-copy`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+  uploadPublishEpisodeMedia: (
+    id: string,
+    file: File,
+    kind: "video" | "video_ig" | "subtitle" | "cover",
+    slot = "4x3",
+    onProgress?: (percent: number) => void,
+    platform?: string,
+  ) =>
+    new Promise<{
+      uploaded: string;
+      dir: string;
+      items: PublishEpisodeMediaItem[];
+    }>((resolve, reject) => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const xhr = new XMLHttpRequest();
+      const params: Record<string, string> = { kind, slot };
+      if (platform) params.platform = platform;
+      const qs = new URLSearchParams(params).toString();
+      xhr.open(
+        "POST",
+        `${BASE}/api/publish/episodes/${encodeURIComponent(id)}/media?${qs}`,
+      );
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.onerror = () => reject(new Error("网络错误，素材上传失败"));
+      xhr.onload = () => {
+        let parsed: Record<string, any> | null = null;
+        try {
+          parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          parsed = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(
+            parsed as {
+              uploaded: string;
+              dir: string;
+              items: PublishEpisodeMediaItem[];
+            },
+          );
+        } else {
+          reject(
+            new ApiError(
+              parsed?.message || parsed?.error || `上传失败（HTTP ${xhr.status}）`,
+              xhr.status,
+              parsed,
+            ),
+          );
+        }
+      };
+      xhr.send(form);
+    }),
+  deletePublishEpisodeMedia: (id: string, rel: string) =>
+    request<{
+      deleted: boolean;
+      rel: string;
+      items: PublishEpisodeMediaItem[];
+    }>(
+      `/api/publish/episodes/${encodeURIComponent(id)}/media?rel=${encodeURIComponent(rel)}`,
+      { method: "DELETE" },
+    ),
+  deletePublishEpisode: (id: string) =>
+    request<{ deleted: boolean; id: string }>(
+      `/api/publish/episodes/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  publishEpisodeReview: (id: string, days = 1) =>
+    request<PublishReviewTextResponse>(
+      `/api/publish/reviews/${encodeURIComponent(id)}?days=${encodeURIComponent(String(days))}`,
+    ),
+  sendPublishEpisodeReview: (id: string, days = 1, notify = true) =>
+    request<PublishReviewTextResponse>(
+      `/api/publish/reviews/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify({ days, notify }) },
+    ),
+  publishWeeklyReview: () =>
+    request<PublishReviewTextResponse>("/api/publish/reviews/weekly"),
+  sendPublishWeeklyReview: (notify = true) =>
+    request<PublishReviewTextResponse>("/api/publish/reviews/weekly", {
+      method: "POST",
+      body: JSON.stringify({ notify }),
+    }),
+  publishAutostart: () =>
+    request<PublishAutostartStatus>("/api/publish/autostart"),
+  setPublishAutostart: (enabled: boolean) =>
+    request<PublishAutostartStatus>("/api/publish/autostart", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  runtimeConfig: () =>
+    request<RuntimeConfigView>("/api/system/runtime-config"),
+  updateRuntimeConfig: (patch: {
+    datax?: {
+      apiKey?: string | null;
+      baseUrl?: string | null;
+      dailyBudgetUsd?: number | null;
+      minIntervalMs?: number | null;
+      timeoutMs?: number | null;
+    };
+    agent?: {
+      provider?: string | null;
+      model?: string | null;
+      apiKey?: string | null;
+      baseUrl?: string | null;
+      apiFormat?: string | null;
+    };
+    mcp?: { token?: string | null };
+  }) =>
+    request<RuntimeConfigView>("/api/system/runtime-config", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  createPublishEpisode: (input: {
+    id?: string;
+    episode?: number | null;
+    name: string;
+    dir?: string;
+    schedule?: string | null;
+    libraryItemId?: number | null;
+  }) =>
+    request<{ episode: { id: string; name: string } }>("/api/publish/episodes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   publishLegacyEpisode: (id: string) =>
     request<LegacyPublishEpisodeDetail>(
       `/api/publish/legacy/episodes/${encodeURIComponent(id)}`,
@@ -1058,6 +1731,26 @@ export const api = {
       `/api/personas/${encodeURIComponent(personaId)}/jobs/refresh-benchmarks`,
       { method: "POST" },
     ),
+  enqueueSyncBenchmark: (personaId: string, benchmarkId: number) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/jobs/sync-benchmark`,
+      { method: "POST", body: JSON.stringify({ benchmarkId }) },
+    ),
+  enqueueImportContent: (
+    personaId: string,
+    input: {
+      url: string;
+      target?: "library" | "benchmark" | "both";
+      folderId?: number;
+      folderName?: string;
+      notes?: string;
+      title?: string;
+    },
+  ) =>
+    request<{ job: Job }>(
+      `/api/personas/${encodeURIComponent(personaId)}/jobs/import`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
   schedule: (personaId: string) =>
     request<PersonaSchedule>(
       `/api/personas/${encodeURIComponent(personaId)}/schedule`,
@@ -1079,9 +1772,35 @@ export const api = {
     request<{ items: ReviewSnapshot[] }>(
       `/api/personas/${encodeURIComponent(personaId)}/reviews?limit=${limit}`,
     ),
+  attachmentsList: (personaId: string, limit = 200) =>
+    request<{ items: AttachmentRecord[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/attachments?limit=${limit}`,
+    ),
   attachmentUsage: (personaId: string) =>
     request<{ count: number; bytes: number; limitBytes: number }>(
       `/api/personas/${encodeURIComponent(personaId)}/attachments/usage`,
+    ),
+  uploadLibraryAttachment: (
+    personaId: string,
+    input: { dataUrl: string; name?: string },
+  ) =>
+    request<AttachmentRecord>(
+      `/api/personas/${encodeURIComponent(personaId)}/library/attachments`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  deleteAttachment: (personaId: string, attachmentId: string) =>
+    request<{ deleted: boolean; bytes: number }>(
+      `/api/personas/${encodeURIComponent(personaId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" },
+    ),
+  cleanupAttachments: (personaId: string) =>
+    request<{
+      removed: number;
+      freedBytes: number;
+      usage: { count: number; bytes: number; limitBytes: number };
+    }>(
+      `/api/personas/${encodeURIComponent(personaId)}/attachments/cleanup`,
+      { method: "POST" },
     ),
   runReview: (personaId: string) =>
     request<{ job: Job }>(
@@ -1093,7 +1812,11 @@ export const api = {
     platform: Platform,
     postId: string,
   ) =>
-    request<{ job: Job }>(
+    request<{
+      job: Job | null;
+      analysis?: ContentAnalysis | null;
+      rewrites?: ContentRewriteDraft[];
+    }>(
       `/api/personas/${encodeURIComponent(personaId)}/content/${platform}/${encodeURIComponent(postId)}/analyze`,
       { method: "POST" },
     ),
@@ -1102,8 +1825,34 @@ export const api = {
     platform: Platform,
     postId: string,
   ) =>
-    request<{ analysis: ContentAnalysis | null; job: Job | null }>(
+    request<{
+      analysis: ContentAnalysis | null;
+      rewrites?: ContentRewriteDraft[];
+      job: Job | null;
+    }>(
       `/api/personas/${encodeURIComponent(personaId)}/content/${platform}/${encodeURIComponent(postId)}/analysis`,
+    ),
+  rewriteContent: (
+    personaId: string,
+    platform: Platform,
+    postId: string,
+    input: {
+      mode: "generate" | "refine";
+      style?: "oral" | "xhs" | "tutorial" | "story" | "contrarian";
+      targetPlatform?: string;
+      instruction?: string;
+      currentDraft?: {
+        title: string;
+        hook?: string;
+        body: string;
+        tags?: string[];
+      };
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+    },
+  ) =>
+    request<{ draft: ContentRewriteDraft; rewrites: ContentRewriteDraft[] }>(
+      `/api/personas/${encodeURIComponent(personaId)}/content/${platform}/${encodeURIComponent(postId)}/rewrite`,
+      { method: "POST", body: JSON.stringify(input) },
     ),
   importContent: (
     personaId: string,

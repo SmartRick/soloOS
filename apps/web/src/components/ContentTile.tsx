@@ -4,6 +4,8 @@ import {
   HeartIcon,
   ChatCircleIcon,
   ArrowSquareOutIcon,
+  CheckCircleIcon,
+  CircleNotchIcon,
   DownloadSimpleIcon,
   EyeSlashIcon,
   PlayIcon,
@@ -29,6 +31,7 @@ export function ContentTile({
   onIgnore,
   onArchive,
   ignored = false,
+  analysisStatus,
 }: {
   post: Post;
   score?: number;
@@ -38,6 +41,7 @@ export function ContentTile({
   onIgnore?: () => void;
   ignored?: boolean;
   onArchive?: () => void;
+  analysisStatus?: "done" | "running" | "failed" | "none";
 }) {
   return (
     <Card className="content-tile">
@@ -77,6 +81,15 @@ export function ContentTile({
           <span className="content-score" title="画像匹配分">
             {Math.round(score)}
             <small>匹配</small>
+          </span>
+        ) : null}
+        {analysisStatus === "done" ? (
+          <span className="content-analysis-tag is-done" title="已完成 AI 解析">
+            <CheckCircleIcon size={11} weight="fill" /> 已解析
+          </span>
+        ) : analysisStatus === "running" ? (
+          <span className="content-analysis-tag is-running" title="后台 AI 解析中">
+            <CircleNotchIcon size={11} className="is-spinning" /> 解析中
           </span>
         ) : null}
       </div>

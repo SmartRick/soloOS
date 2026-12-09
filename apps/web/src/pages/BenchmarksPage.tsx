@@ -3,6 +3,8 @@ import type { Platform, Post } from "@maitian/shared";
 import {
   PlusIcon,
   ArrowsClockwiseIcon,
+  CheckSquareIcon,
+  LinkSimpleIcon,
   PencilSimpleIcon,
   PauseIcon,
   PlayIcon,
@@ -287,11 +289,93 @@ export function BenchmarksPage({
       setOpening(null);
     }
   };
-  const sync = async (id?: number) => {
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
+  const [importTarget, setImportTarget] = useState<"benchmark" | "both">("benchmark");
+  const [importBusy, setImportBusy] = useState(false);
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const batchToggle = async (active: boolean) => {
+    if (!current || !selectedIds.length) return;
+    setBusy("all");
+    setError("");
+    try {
+      await Promise.all(
+        selectedIds.map((id) => api.updateBenchmark(current.id, id, { active })),
+      );
+      await load();
+      setNotice(`已批量${active ? "恢复" : "暂停"} ${selectedIds.length} 个对标账号`);
+      setSelectedIds([]);
+      setSelectMode(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const batchRemove = async () => {
+    if (!selectedIds.length) return;
+    if (!window.confirm(`确定移除选中的 ${selectedIds.length} 个对标账号？（内容库已存作品会保留）`))
+      return;
+    setBusy("all");
+    setError("");
+    try {
+      await Promise.all(selectedIds.map((id) => api.removeBenchmark(id)));
+      await load();
+      setNotice(`已批量移除 ${selectedIds.length} 个对标账号`);
+      setSelectedIds([]);
+      setSelectMode(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitImport = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!current || !importUrl.trim()) return;
+    setImportBusy(true);
+    setError("");
+    try {
+      const res = await api.importContent(current.id, {
+        url: importUrl.trim(),
+        target: importTarget,
+      });
+      setImportOpen(false);
+      setImportUrl("");
+      await load();
+      setNotice(
+        res.benchmark
+          ? `已从链接导入对标账号「${res.benchmark.name}」${res.libraryItem ? "并收藏作品到内容库" : ""}`
+          : "链接内容已导入",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const sync = async (id?: number, asyncQueue = false) => {
     if (!current) return;
     setBusy(id ?? "all");
     setError("");
     try {
+      if (asyncQueue) {
+        if (id) await api.enqueueSyncBenchmark(current.id, id);
+        else await api.enqueueRefreshBenchmarks(current.id);
+        setNotice("同步任务已加入后台队列，可在「任务与调度」查看进度。");
+        return;
+      }
       if (id) await api.syncBenchmark(id);
       else {
         const result = await api.refreshBenchmarks(current.id);
@@ -333,6 +417,11 @@ export function BenchmarksPage({
     }
   };
   const actions = (item: BenchmarkWithAuthor) => [
+    {
+      label: "后台队列同步",
+      icon: <ArrowsClockwiseIcon size={16} />,
+      action: () => void sync(item.id, true),
+    },
     {
       label: "编辑资料",
       icon: <PencilSimpleIcon size={16} />,
@@ -403,10 +492,30 @@ export function BenchmarksPage({
           </Select>
         </div>
         <div className="ui-actions">
+          <Button
+            size="sm"
+            variant={selectMode ? "primary" : "default"}
+            disabled={!items.length}
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds([]);
+            }}
+          >
+            <CheckSquareIcon size={15} />
+            {selectMode ? "退出批量" : "批量"}
+          </Button>
+          <Button
+            size="sm"
+            disabled={!current}
+            onClick={() => setImportOpen(true)}
+          >
+            <LinkSimpleIcon size={15} />
+            链接导入
+          </Button>
           <IconButton
-            label="同步全部账号"
+            label="后台排队同步全部账号"
             disabled={busy !== null || !items.length}
-            onClick={() => void sync()}
+            onClick={() => void sync(undefined, true)}
           >
             <ArrowsClockwiseIcon
               size={18}
@@ -423,6 +532,57 @@ export function BenchmarksPage({
           </Button>
         </div>
       </div>
+      {selectMode ? (
+        <div
+          className="workspace-subbar"
+          style={{
+            padding: "8px 14px",
+            borderRadius: 12,
+            background: "var(--accent-soft)",
+          }}
+        >
+          <span style={{ fontSize: 12.5, fontWeight: 550 }}>
+            已选 {selectedIds.length} 个账号
+          </span>
+          <div className="ui-actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                setSelectedIds(
+                  selectedIds.length === filtered.length
+                    ? []
+                    : filtered.map((row) => row.id),
+                )
+              }
+            >
+              {selectedIds.length === filtered.length ? "取消全选" : "全选"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={!selectedIds.length || busy !== null}
+              onClick={() => void batchToggle(false)}
+            >
+              <PauseIcon size={14} /> 批量暂停
+            </Button>
+            <Button
+              size="sm"
+              disabled={!selectedIds.length || busy !== null}
+              onClick={() => void batchToggle(true)}
+            >
+              <PlayIcon size={14} /> 批量恢复
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={!selectedIds.length || busy !== null}
+              onClick={() => void batchRemove()}
+            >
+              <TrashIcon size={14} /> 批量移除
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {loading ? (
         <div className="ui-table-loading" role="status">
           加载对标账号…
@@ -450,8 +610,25 @@ export function BenchmarksPage({
                 ) / content.length
               : null;
             return (
-              <Card className="benchmark-card" key={item.id}>
+              <Card
+                className="benchmark-card"
+                key={item.id}
+                style={
+                  selectMode && selectedIds.includes(item.id)
+                    ? { outline: "2px solid var(--accent)" }
+                    : undefined
+                }
+              >
                 <CardHeader className="benchmark-card-head">
+                  {selectMode ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`选择对标账号 ${item.name}`}
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleSelect(item.id)}
+                      style={{ width: 16, height: 16, accentColor: "var(--accent)", cursor: "pointer" }}
+                    />
+                  ) : null}
                   <button
                     className={"account-avatar tone-" + (item.id % 4)}
                     onClick={() => void open(item)}
@@ -666,6 +843,55 @@ export function BenchmarksPage({
               description="同步账号作品后将在这里展示。"
             />
           )}
+        </Panel>
+      ) : null}
+      {importOpen ? (
+        <Panel
+          title="从作品或主页链接导入"
+          description="粘贴小红书、抖音、B站、YouTube 等作品链接，自动识别作者并加入对标。"
+          onClose={() => !importBusy && setImportOpen(false)}
+        >
+          <form onSubmit={(event) => void submitImport(event)}>
+            <FieldGroup>
+              <Field label="链接 URL">
+                <Input
+                  type="url"
+                  required
+                  autoFocus
+                  placeholder="https://..."
+                  value={importUrl}
+                  onChange={(e) => setImportUrl(e.target.value)}
+                />
+              </Field>
+              <Field label="导入目标">
+                <Select
+                  value={importTarget}
+                  onChange={(e) =>
+                    setImportTarget(e.target.value as "benchmark" | "both")
+                  }
+                >
+                  <option value="benchmark">仅加入对标账号</option>
+                  <option value="both">同时加入对标账号与内容库</option>
+                </Select>
+              </Field>
+              <div className="ui-form-footer">
+                <Button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => setImportOpen(false)}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={importBusy || !importUrl.trim()}
+                >
+                  {importBusy ? "解析导入中…" : "开始导入"}
+                </Button>
+              </div>
+            </FieldGroup>
+          </form>
         </Panel>
       ) : null}
       {source ? (

@@ -7,9 +7,31 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { api, type LegacyPublishBoard, type LegacyPublishEpisode } from "../api";
-import { LegacyShadow } from "../components/LegacyShadow";
+import { useNavigate } from "react-router";
+import {
+  PaperPlaneTiltIcon,
+  PlusIcon,
+} from "@phosphor-icons/react";
+import {
+  api,
+  type Health,
+  type LegacyPublishBoard,
+  type LegacyPublishEpisode,
+} from "../api";
+import {
+  EChart,
+  ECHART_TOOLTIP_BASE,
+  escapeTooltipHtml,
+  hexToRgba,
+  platformColor,
+  type EChartsCoreOption,
+} from "../components/EChart";
 import { LegacyLogo } from "../components/LegacyLogo";
+import { OnboardingWizard } from "../components/OnboardingWizard";
+import { StatusChip } from "../components/PublishUi";
+import { Button } from "../components/ui";
+import { Notice } from "../components/WorkspaceUi";
+import type { Page } from "../navigation";
 import {
   FAN_WORD,
   buildBoard,
@@ -26,7 +48,6 @@ import {
   latest,
   metricOf,
   netOn,
-  niceMax,
   rateOf,
   sparkPoints,
   taskOf,
@@ -45,29 +66,11 @@ const sgn = (value: number): string =>
   `${value > 0 ? "+" : ""}${fmt(value)}`;
 const pct = (a: number, b: number, digits = 0): string =>
   b ? `${((a / b) * 100).toFixed(digits)}%` : "–";
-const salesMoney = (value: number | null): string =>
-  value == null
-    ? "–"
-    : `¥${value.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`;
-const salesTotal = (
-  rows: LegacyPublishBoard["site"]["days"],
-  key: "orders" | "revenue" | "refund",
-): number | null =>
-  rows.length &&
-  rows.every(
-    (row) => row[key] != null && Number.isFinite(row[key] as number),
-  )
-    ? rows.reduce((total, row) => total + Math.round((row[key] as number) * 100), 0) /
-      100
-    : null;
 
 function GainPill({ label, value }: { label: string; value: number | null }) {
   if (value == null) return null;
   return (
-    <span className="gpill">
+    <span className="ops-pill">
       {label}
       <b className={value < 0 ? "neg" : ""}>{sgn(value)}</b>
     </span>
@@ -81,18 +84,18 @@ function Dtag({
   gain: ReturnType<typeof gainOf>;
   label?: string;
 }) {
-  if (!gain) return <div className="dl mut">还没采到播放</div>;
+  if (!gain) return <div className="ops-dl">还没采到播放</div>;
   if (gain.one)
     return (
-      <div className="dl">
-        <i className="eq">首日</i>
+      <div className="ops-dl">
+        <i>首日</i>
         <span>刚开测</span>
       </div>
     );
   const value = gain.d;
   return (
-    <div className="dl">
-      <i className={value > 0 ? "up" : value < 0 ? "dn" : "eq"}>
+    <div className="ops-dl">
+      <i className={value > 0 ? "up" : value < 0 ? "dn" : ""}>
         {value > 0 ? "▲" : value < 0 ? "▼" : "·"} {fmt(Math.abs(value))}
       </i>
       <span>{label}净增</span>
@@ -100,7 +103,13 @@ function Dtag({
   );
 }
 
-function Numbers({ model, episode }: { model: BoardModel; episode: LegacyPublishEpisode }) {
+function Numbers({
+  model,
+  episode,
+}: {
+  model: BoardModel;
+  episode: LegacyPublishEpisode;
+}) {
   const live = episode.views > 1;
   const gv = gainOf(model, episode.id, (row) => daySum(model, row, "views"));
   const gi = gainOf(model, episode.id, dayInter.bind(null, model));
@@ -116,39 +125,47 @@ function Numbers({ model, episode }: { model: BoardModel; episode: LegacyPublish
         }
       : null;
   return (
-    <div className="nums">
+    <div className="ops-hero-nums">
       <div>
         <div className="lab">全平台播放</div>
         <div className="val">{live ? fmt(episode.views) : "–"}</div>
-        {live ? <Dtag gain={gv} /> : <Dtag gain={null} />}
+        <Dtag gain={live ? gv : null} />
       </div>
       <div>
         <div className="lab" title="赞 + 评 + 藏 + 转">
           互动
         </div>
         <div className="val">{live ? fmt(episode.inter) : "–"}</div>
-        {live ? <Dtag gain={gi} /> : <Dtag gain={null} />}
+        <Dtag gain={live ? gi : null} />
       </div>
       <div>
         <div className="lab">互动率</div>
-        <div className="val">{live ? pct(episode.inter, episode.views, 1) : "–"}</div>
+        <div className="val">
+          {live ? pct(episode.inter, episode.views, 1) : "–"}
+        </div>
         {live && rate ? (
-          <div className="dl">
-            <i className={rate.d > 0 ? "up" : rate.d < 0 ? "dn" : "eq"}>
+          <div className="ops-dl">
+            <i className={rate.d > 0 ? "up" : rate.d < 0 ? "dn" : ""}>
               {rate.d > 0 ? "▲" : rate.d < 0 ? "▼" : "·"}{" "}
               {Math.abs(rate.d).toFixed(1)}pt
             </i>
             <span>3 天</span>
           </div>
         ) : live ? (
-          <div className="dl mut">还没有对比基准</div>
+          <div className="ops-dl">还没有对比基准</div>
         ) : null}
       </div>
     </div>
   );
 }
 
-function CompBar({ model, episode }: { model: BoardModel; episode: LegacyPublishEpisode }) {
+function CompBar({
+  model,
+  episode,
+}: {
+  model: BoardModel;
+  episode: LegacyPublishEpisode;
+}) {
   const days = model.epDays(episode.id);
   const list = Object.keys(days).sort();
   if (!list.length) return null;
@@ -175,16 +192,17 @@ function CompBar({ model, episode }: { model: BoardModel; episode: LegacyPublish
     ? `${model.PN[gains[0]!.p]} ↑${fmt(gains[0]!.d)}`
     : list.length < 2
       ? "待对比"
-      : "暂无可比增长";
-  const title = segments
+      : "暂无增长";
+  const tip = segments
     .map(
       (segment) =>
         `${model.PN[segment.p]} ${fmt(segment.v)}（${pct(segment.v, total, 1)}）`,
     )
-    .join(" · ");
+    .join("\n");
+  const first = segments[0]!;
   return (
-    <div className="vis-c" title={title}>
-      <div className="cb">
+    <div className="ops-vis-c" data-tip={tip}>
+      <div className="ops-cb">
         {segments.map((segment) => (
           <i
             key={segment.p}
@@ -192,78 +210,135 @@ function CompBar({ model, episode }: { model: BoardModel; episode: LegacyPublish
               flex: `${segment.v} 1 0`,
               background: `var(--p-${segment.p})`,
             }}
-            title={`${model.PN[segment.p]} ${fmt(segment.v)}（${pct(segment.v, total, 1)}）`}
           />
         ))}
       </div>
-      <div className="cl">
-        {segments.slice(0, 1).map((segment) => (
-          <span key={segment.p}>
-            <i
-              className="dot"
-              style={{ background: `var(--p-${segment.p})` }}
-            />
-            {model.PN[segment.p]} <b>{pct(segment.v, total, 0)}</b>
-          </span>
-        ))}
-        {segments.length > 1 ? (
-          <span className="mut">+{segments.length - 1} 家</span>
-        ) : null}
-        <span className="sep" />
-        <span className="lv">{lead}</span>
+      <div className="ops-cl-inline">
+        <i className="dot" style={{ background: `var(--p-${first.p})` }} />
+        <span>
+          {model.PN[first.p]} <b>{pct(first.v, total, 0)}</b>
+        </span>
+        {segments.length > 1 ? <span>+{segments.length - 1}</span> : null}
+        <span>·</span>
+        <span>{lead}</span>
       </div>
     </div>
   );
 }
 
-function Bars({ model, episode }: { model: BoardModel; episode: LegacyPublishEpisode }) {
+function Bars({
+  model,
+  episode,
+}: {
+  model: BoardModel;
+  episode: LegacyPublishEpisode;
+}) {
   const days = model.epDays(episode.id);
   const list = daysBack(3);
-  const rows = list.map((day) => ({
-    d: day,
-    row: days[day] ?? null,
-    v: days[day] ? daySum(model, days[day]!, "views") : null,
-  }));
-  const max = Math.max(1, ...rows.map((row) => row.v ?? 0));
+  const rows = useMemo(
+    () =>
+      list.map((day) => ({
+        d: day,
+        row: days[day] ?? null,
+        v: days[day] ? daySum(model, days[day]!, "views") : null,
+      })),
+    [days, list, model],
+  );
+
+  const activePlatforms = useMemo(
+    () =>
+      model.PL.filter((platform) =>
+        rows.some((r) => (r.row?.[platform]?.views ?? 0) > 0),
+      ),
+    [model.PL, rows],
+  );
+
+  const option = useMemo<EChartsCoreOption>(() => {
+    const labels = rows.map((r) => r.d.slice(5));
+    return {
+      animationDuration: 340,
+      animationEasing: "cubicOut",
+      grid: { left: 4, right: 4, top: 6, bottom: 2, containLabel: false },
+      tooltip: {
+        ...ECHART_TOOLTIP_BASE,
+        trigger: "axis",
+        axisPointer: { type: "shadow", shadowStyle: { color: "rgba(15,23,42,0.04)" } },
+        formatter: (params: unknown) => {
+          const items = Array.isArray(params) ? params : [];
+          const idx = (items[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0;
+          const r = rows[idx];
+          if (!r) return "";
+          if (r.v == null) {
+            const before = Date.parse(r.d + "T23:59:59+08:00") < epAt(episode);
+            return `<div style="font-weight:600">${escapeTooltipHtml(r.d.slice(5))}</div><div style="color:#86868b">${before ? "发布前" : "缺数据"}</div>`;
+          }
+          const lines = activePlatforms
+            .map((p) => ({ p, v: r.row?.[p]?.views ?? 0 }))
+            .filter((s) => s.v > 0)
+            .sort((a, b) => b.v - a.v)
+            .map(
+              (s) =>
+                `<div style="display:flex;justify-content:space-between;gap:12px;line-height:1.55"><span style="display:inline-flex;align-items:center;gap:5px;color:#52525b"><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${platformColor(s.p)}"></i>${escapeTooltipHtml(model.PN[s.p] ?? s.p)}</span><b>${fmt(s.v)}</b></div>`,
+            )
+            .join("");
+          return `<div style="font-weight:600;margin-bottom:3px">${escapeTooltipHtml(r.d.slice(5))} · 合计 ${fmt(r.v)}</div>${lines}`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: labels,
+        show: false,
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        show: false,
+      },
+      series: activePlatforms.map((platform) => ({
+        name: model.PN[platform] ?? platform,
+        type: "bar",
+        stack: "views",
+        barMaxWidth: 32,
+        barCategoryGap: "32%",
+        itemStyle: {
+          color: platformColor(platform),
+        },
+        data: rows.map((r) => {
+          const val = r.row?.[platform]?.views ?? 0;
+          const isTop =
+            val > 0 &&
+            activePlatforms
+              .slice(activePlatforms.indexOf(platform) + 1)
+              .every((p2) => (r.row?.[p2]?.views ?? 0) === 0);
+          return isTop
+            ? { value: val, itemStyle: { borderRadius: [4, 4, 0, 0] } }
+            : val;
+        }),
+      })),
+    };
+  }, [activePlatforms, episode, model.PN, rows]);
+
+  const hasAny = activePlatforms.length > 0;
   return (
-    <div className="vbox" title="每天累计播放（按平台堆叠）">
-      <div className="bars">
-        {rows.map((row) => {
-          if (row.v == null) {
+    <div className="ops-vbox">
+      {hasAny ? (
+        <div className="ops-echart-mini">
+          <EChart option={option} ariaLabel="近 3 天播放柱状图" />
+        </div>
+      ) : (
+        <div className="ops-bars">
+          {rows.map((row) => {
             const before =
               Date.parse(row.d + "T23:59:59+08:00") < epAt(episode);
             return (
-              <div className="bar" key={row.d}>
-                <div className="nov">{before ? "发布前" : "缺数据"}</div>
+              <div className="ops-bar-col" key={row.d}>
+                <div className="ops-nov">{before ? "发布前" : "缺数据"}</div>
               </div>
             );
-          }
-          const segments = model.PL.map((platform) => ({
-            p: platform,
-            v: row.row?.[platform]?.views ?? 0,
-          })).filter((segment) => segment.v > 0);
-          return (
-            <div className="bar" key={row.d}>
-              <div
-                className="bt"
-                style={{ height: `${Math.max(3, (row.v / max) * 100)}%` }}
-              >
-                {segments.map((segment) => (
-                  <i
-                    key={segment.p}
-                    style={{
-                      flex: `${segment.v} 1 0`,
-                      background: `var(--p-${segment.p})`,
-                    }}
-                    title={`${model.PN[segment.p]} ${fmt(segment.v)}`}
-                  />
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="blabs">
+          })}
+        </div>
+      )}
+      <div className="ops-blabs">
         {rows.map((row) => (
           <span key={row.d}>
             {row.d.slice(5)}
@@ -275,68 +350,135 @@ function Bars({ model, episode }: { model: BoardModel; episode: LegacyPublishEpi
   );
 }
 
-function LineVisual({ model, episode, prev }: {
+function LineVisual({
+  model,
+  episode,
+  prev,
+}: {
   model: BoardModel;
   episode: LegacyPublishEpisode;
   prev: LegacyPublishEpisode | null;
 }) {
   const t0 = epAt(episode);
   const p0 = prev ? epAt(prev) : NaN;
+  const pts = useMemo(
+    () => (Number.isFinite(t0) ? cumPts(model, episode.id, t0) : []),
+    [model, episode.id, t0],
+  );
+  const pv = useMemo(
+    () => (prev && Number.isFinite(p0) ? cumPts(model, prev.id, p0) : []),
+    [model, prev, p0],
+  );
+  const elapsed = Number.isFinite(t0)
+    ? Math.max(1, (Date.now() - t0) / 3600e3)
+    : 24;
+  const maxH = Math.max(elapsed, 24);
+  const maxV = Math.max(
+    1,
+    ...pts.map((point) => point.v),
+    ...pv.map((point) => point.v),
+  );
+
+  const option = useMemo<EChartsCoreOption>(() => {
+    const seriesList: Record<string, unknown>[] = [];
+    if (pv.length >= 2) {
+      seriesList.push({
+        name: prev ? `上期（${prev.nick}）` : "上期",
+        type: "line",
+        smooth: 0.25,
+        showSymbol: false,
+        lineStyle: { width: 1.4, color: "#9ca3af", type: "dashed" },
+        itemStyle: { color: "#9ca3af" },
+        data: pv.filter((p) => p.h <= maxH * 1.02).map((p) => [p.h, p.v]),
+      });
+    }
+    seriesList.push({
+      name: `本期（${episode.nick}）`,
+      type: "line",
+      smooth: 0.28,
+      showSymbol: false,
+      symbol: "circle",
+      symbolSize: 5,
+      lineStyle: { width: 2.1, color: "#0071e3" },
+      itemStyle: { color: "#0071e3", borderColor: "#fff", borderWidth: 1.5 },
+      areaStyle: {
+        color: {
+          type: "linear",
+          x: 0,
+          y: 0,
+          x2: 0,
+          y2: 1,
+          colorStops: [
+            { offset: 0, color: "rgba(0, 113, 227, 0.16)" },
+            { offset: 1, color: "rgba(0, 113, 227, 0.01)" },
+          ],
+        },
+      },
+      data: pts.map((p) => [p.h, p.v]),
+    });
+    return {
+      animationDuration: 360,
+      grid: { left: 2, right: 4, top: 6, bottom: 2, containLabel: false },
+      tooltip: {
+        ...ECHART_TOOLTIP_BASE,
+        trigger: "axis",
+        axisPointer: {
+          type: "line",
+          lineStyle: { color: "rgba(0,113,227,0.28)", type: "dashed" },
+        },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [];
+          if (!list.length) return "";
+          const h = (list[0] as { value?: [number, number] }).value?.[0] ?? 0;
+          const rowsHtml = list
+            .map((entry) => {
+              const item = entry as {
+                color?: string;
+                seriesName?: string;
+                value?: [number, number];
+              };
+              return `<div style="display:flex;justify-content:space-between;gap:12px;line-height:1.55"><span style="display:inline-flex;align-items:center;gap:5px;color:#52525b"><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${escapeTooltipHtml(item.color ?? "#0071e3")}"></i>${escapeTooltipHtml(item.seriesName ?? "")}</span><b>${fmt(item.value?.[1])}</b></div>`;
+            })
+            .join("");
+          return `<div style="font-weight:600;margin-bottom:3px">发布后 +${h.toFixed(h < 10 ? 1 : 0)}h</div>${rowsHtml}`;
+        },
+      },
+      xAxis: {
+        type: "value",
+        min: 0,
+        max: maxH,
+        show: false,
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        max: maxV * 1.06,
+        show: false,
+      },
+      series: seriesList,
+    };
+  }, [episode.nick, maxH, maxV, prev, pts, pv]);
+
   if (!Number.isFinite(t0))
     return (
-      <div className="vbox" title="发布后累计播放">
-        <div className="lnone">发布后生成曲线</div>
+      <div className="ops-vbox">
+        <div className="ops-lnone">发布后生成曲线</div>
       </div>
     );
-  const pts = cumPts(model, episode.id, t0);
-  const pv =
-    prev && Number.isFinite(p0) ? cumPts(model, prev.id, p0) : [];
-  if (pts.length < 4)
+  if (pts.length < 2)
     return (
-      <div className="vbox">
-        <div className="lnone">
-          {pts.length
-            ? `已采 ${pts.length} 个点，攒够 4 个画线`
-            : "还没有采样"}
+      <div className="ops-vbox">
+        <div className="ops-lnone">
+          {pts.length ? `已采 ${pts.length} 点，待续采画线` : "暂无 72h 采样"}
         </div>
       </div>
     );
-  const elapsed = Math.max(1, (Date.now() - t0) / 3600e3);
-  const maxH = Math.max(elapsed, 24);
-  const maxV = Math.max(1, ...pts.map((point) => point.v), ...pv.map((point) => point.v));
-  const X = (hours: number) => Math.min(100, (hours / maxH) * 100);
-  const Y = (value: number) => 100 - (value / maxV) * 96 - 2;
-  const path = (points: Array<{ h: number; v: number }>) =>
-    points
-      .map(
-        (point, index) =>
-          `${index ? "L" : "M"}${X(point.h).toFixed(2)} ${Y(point.v).toFixed(2)}`,
-      )
-      .join(" ");
   return (
-    <div className="vbox">
-      <svg className="ln" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <path
-          d={path(pts)}
-          fill="none"
-          stroke="var(--accent)"
-          strokeWidth="1.6"
-          vectorEffect="non-scaling-stroke"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {pv.length ? (
-          <path
-            d={path(pv)}
-            fill="none"
-            stroke="var(--t3)"
-            strokeWidth="1.2"
-            strokeDasharray="3 3"
-            vectorEffect="non-scaling-stroke"
-          />
-        ) : null}
-      </svg>
-      <div className="blabs">
+    <div className="ops-vbox">
+      <div className="ops-echart-mini">
+        <EChart option={option} ariaLabel="72 小时累计播放曲线" />
+      </div>
+      <div className="ops-blabs">
         <span>
           起始<b>{kfmt(pts[0]!.v)}</b>
         </span>
@@ -351,7 +493,11 @@ function LineVisual({ model, episode, prev }: {
   );
 }
 
-function Compare({ model, episode, prev }: {
+function Compare({
+  model,
+  episode,
+  prev,
+}: {
   model: BoardModel;
   episode: LegacyPublishEpisode;
   prev: LegacyPublishEpisode | null;
@@ -372,14 +518,12 @@ function Compare({ model, episode, prev }: {
     }
   }
   return (
-    <div
-      className="cmp"
-      title={`${prev.name} · ${label} ${fmt(base)} 播放`}
-    >
-      {label} <b style={{ color: "var(--t1)" }}>{fmt(base)}</b>
+    <div className="ops-cmp" title={`${prev.name} · ${label} ${fmt(base)} 播放`}>
+      {label} <b>{fmt(base)}</b>
       {episode.views > 1 ? (
         <>
-          {" "}· 本期 <b style={{ color: "var(--t1)" }}>{pct(episode.views, base)}</b>
+          {" "}
+          · 本期 <b>{pct(episode.views, base)}</b>
         </>
       ) : (
         " · 本期发出后在这里对比"
@@ -388,23 +532,10 @@ function Compare({ model, episode, prev }: {
   );
 }
 
-function HeroVisual({ model, episode, prev }: {
-  model: BoardModel;
-  episode: LegacyPublishEpisode;
-  prev: LegacyPublishEpisode | null;
-}) {
-  return (
-    <div className="vis">
-      <CompBar model={model} episode={episode} />
-      <div className="vt2">
-        <Bars model={model} episode={episode} />
-        <LineVisual model={model} episode={episode} prev={prev} />
-      </div>
-    </div>
-  );
-}
-
-function PlatformTask({ model, task }: {
+function PlatformTask({
+  model,
+  task,
+}: {
   model: BoardModel;
   task: NonNullable<ReturnType<typeof taskOf>>;
 }) {
@@ -419,34 +550,30 @@ function PlatformTask({ model, task }: {
         : "";
   const content = (
     <>
-      <LegacyLogo platform={task.platform} dark />
-      <div>
-        <b>{model.PN[task.platform]}</b>
-        <span>
-          {on
-            ? task.m
-              ? model.slides.length > 1
-                ? kfmt(task.m.views)
-                : `${fmt(task.m.views)} 播放`
-              : "已发布"
-            : task.stateCn}
-        </span>
-      </div>
+      <LegacyLogo platform={task.platform} dark size={17} />
+      <b>{model.PN[task.platform]}</b>
+      <span>
+        {on
+          ? task.m
+            ? kfmt(task.m.views)
+            : "已发布"
+          : task.stateCn}
+      </span>
     </>
   );
   const tip = `${model.PN[task.platform]}  ${task.stateCn}${task.detail ? "\n" + task.detail : ""}`;
   return url ? (
     <a
-      className={`pl ${stateClass}`}
+      className={`ops-pl ${stateClass}`}
       href={url}
       target="_blank"
-      rel="noopener"
+      rel="noopener noreferrer"
       data-tip={tip}
     >
       {content}
     </a>
   ) : (
-    <div className={`pl ${stateClass}`} data-tip={tip}>
+    <div className={`ops-pl ${stateClass}`} data-tip={tip}>
       {content}
     </div>
   );
@@ -458,6 +585,7 @@ function Hero({
   prev,
   now,
   onSelect,
+  onOpenEpisode,
   heroRef,
   tabsRef,
 }: {
@@ -466,24 +594,27 @@ function Hero({
   prev: LegacyPublishEpisode | null;
   now: number;
   onSelect: (id: string) => void;
+  onOpenEpisode: (id: string) => void;
   heroRef: React.RefObject<HTMLDivElement | null>;
   tabsRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  const coverRef = useRef<HTMLAnchorElement>(null);
   const at = epAt(episode);
-  const published = episode.tasks.filter((task) => task.state === "published").length;
-  const scheduled = episode.tasks.filter((task) => task.state === "scheduled").length;
-  const todo = episode.tasks.filter((task) =>
-    ["awaiting_user", "filled"].includes(task.state),
+  const published = episode.tasks.filter((t) => t.state === "published").length;
+  const scheduled = episode.tasks.filter((t) => t.state === "scheduled").length;
+  const todo = episode.tasks.filter((t) =>
+    ["awaiting_user", "filled"].includes(t.state),
   ).length;
-  const bad = episode.tasks.filter((task) =>
-    ["failed", "not_logged_in"].includes(task.state),
+  const bad = episode.tasks.filter((t) =>
+    ["failed", "not_logged_in"].includes(t.state),
   ).length;
-  const planned = episode.tasks.filter((task) => task.state === "planned").length;
+  const planned = episode.tasks.filter((t) => t.state === "planned").length;
+  const activeCount = episode.tasks.filter((t) => t.state !== "skipped").length;
   const status = bad
     ? `${bad} 个平台异常`
     : todo
       ? `${todo} 个平台等你点发布`
-      : planned === episode.tasks.filter((task) => task.state !== "skipped").length
+      : planned === activeCount && planned > 0
         ? `${planned} 个平台，还没开跑`
         : planned
           ? `${planned} 个平台还没开跑`
@@ -500,11 +631,13 @@ function Hero({
           : at && now - at < 48 * 3600e3
             ? "刚发布"
             : "最新发布";
-  const [title, subtitle] = episode.name.split(/[｜|]/).map((part) => part.trim());
+  const [title, subtitle] = episode.name
+    .split(/[｜|]/)
+    .map((part) => part.trim());
   const coverKey = episode.covers.includes("3x4")
     ? "3x4"
     : (episode.covers[0] ?? "");
-  const cover = `/api/publish/episodes/${encodeURIComponent(episode.id)}/cover?k=${encodeURIComponent(coverKey)}`;
+  const cover = `/api/publish/episodes/${encodeURIComponent(episode.id)}/cover?k=${encodeURIComponent(coverKey)}${episode.coverVer ? `&v=${encodeURIComponent(episode.coverVer)}` : ""}`;
   const countdown = (() => {
     if (!episode.schedule) return "";
     const target = new Date(episode.schedule).getTime();
@@ -523,36 +656,70 @@ function Hero({
         : `${label} 发布，已发 ${Math.floor(-seconds / 86400)} 天`;
   })();
 
+  const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    const cv = coverRef.current;
+    if (!cv) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    cv.style.setProperty(
+      "--hy",
+      `${(((event.clientX - rect.left) / rect.width - 0.5) * 18).toFixed(2)}deg`,
+    );
+    cv.style.setProperty(
+      "--hx",
+      `${((0.5 - (event.clientY - rect.top) / rect.height) * 12).toFixed(2)}deg`,
+    );
+  };
+  const handleLeave = () => {
+    const cv = coverRef.current;
+    if (!cv) return;
+    cv.style.setProperty("--hy", "0deg");
+    cv.style.setProperty("--hx", "0deg");
+  };
+
   return (
-    <div className="panel hero" ref={heroRef}>
+    <div
+      className="ops-panel ops-hero"
+      ref={heroRef}
+      onMouseMove={handleMove}
+      onMouseLeave={handleLeave}
+    >
       {episode.covers.length ? (
         <>
           <div
-            className="amb"
+            className="ops-hero-amb"
             style={{ backgroundImage: `url('${cover}')` }}
           />
-          <div className="stage">
-            <div className="float">
+          <div className="ops-hero-stage">
+            <div className="ops-hero-float">
               <a
-                className="cv"
+                ref={coverRef}
+                className="ops-hero-cv"
                 href={`#/publishing?view=${encodeURIComponent(`#/ep/${episode.id}`)}`}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpenEpisode(episode.id);
+                }}
               >
-                <i className="edge" />
-                <img src={cover} alt="" />
-                <i className="glare" />
-                <span className="tagz a">第 {episode.episode} 期</span>
-                <span className="tagz b">
+                <i className="ops-hero-edge" />
+                <img src={cover} alt={episode.name} />
+                <i className="ops-hero-glare" />
+                {episode.episode ? (
+                  <span className="ops-hero-tag a">第 {episode.episode} 期</span>
+                ) : null}
+                <span className="ops-hero-tag b">
                   <i />
-                  {published}/{episode.tasks.length} 平台已发布
+                  {published}/{activeCount || episode.tasks.length} 已发布
                 </span>
               </a>
             </div>
           </div>
         </>
       ) : null}
-      <div className="inf">
+      <div
+        className={`ops-hero-inf${episode.covers.length ? "" : " no-cover"}`}
+      >
         {model.slides.length > 1 ? (
-          <div className="ctabs" ref={tabsRef}>
+          <div className="ops-ctabs" ref={tabsRef}>
             {model.slides.map((slide) => {
               const slideAt = epAt(slide);
               const date = Number.isFinite(slideAt) ? new Date(slideAt) : null;
@@ -574,22 +741,18 @@ function Hero({
                         ? "昨天"
                         : `${date!.getMonth() + 1}/${date!.getDate()}`;
               const done = slide.tasks.every(
-                (task) =>
-                  task.state === "published" || task.state === "skipped",
+                (t) => t.state === "published" || t.state === "skipped",
               );
-              const warn = slide.tasks.some((task) =>
-                [
-                  "failed",
-                  "not_logged_in",
-                  "awaiting_user",
-                  "filled",
-                ].includes(task.state),
+              const warn = slide.tasks.some((t) =>
+                ["failed", "not_logged_in", "awaiting_user", "filled"].includes(
+                  t.state,
+                ),
               );
               const active = slide.id === episode.id;
               return (
                 <button
                   type="button"
-                  className={`ct${active ? " on" : ""}`}
+                  className={`ops-ct${active ? " on" : ""}`}
                   key={slide.id}
                   onClick={() => onSelect(slide.id)}
                   title={`${slide.nick}：${slide.name}`}
@@ -605,16 +768,24 @@ function Hero({
             })}
           </div>
         ) : null}
-        <div className="eyebrow">{eyebrow}</div>
-        <h2>
-          <span className="ht">{title}</span>
+        <div className="ops-eyebrow">{eyebrow}</div>
+        <h2 title={episode.name}>
+          <a
+            href={`#/publishing?view=${encodeURIComponent(`#/ep/${episode.id}`)}`}
+            onClick={(event) => {
+              event.preventDefault();
+              onOpenEpisode(episode.id);
+            }}
+          >
+            {title}
+          </a>
         </h2>
-        {subtitle ? <div className="subt">{subtitle}</div> : null}
-        <div className="when">
-          <span id="cd">{countdown}</span>
+        {subtitle ? <div className="ops-hero-subt">{subtitle}</div> : null}
+        <div className="ops-hero-when">
+          {countdown ? <span>{countdown} ·</span> : null}
           <span className="stx">{status}</span>
         </div>
-        <div className="plats">
+        <div className="ops-plats">
           {model.PL.map((platform) => taskOf(episode, platform))
             .filter((task): task is NonNullable<typeof task> => Boolean(task))
             .map((task) => (
@@ -622,30 +793,24 @@ function Hero({
             ))}
         </div>
         <Numbers model={model} episode={episode} />
-        <HeroVisual model={model} episode={episode} prev={prev} />
+        <div className="ops-vis">
+          <CompBar model={model} episode={episode} />
+          <div className="ops-vt2">
+            <Bars model={model} episode={episode} />
+            <LineVisual model={model} episode={episode} prev={prev} />
+          </div>
+        </div>
         <Compare model={model} episode={episode} prev={prev} />
       </div>
     </div>
   );
 }
 
-function drawFans(
-  element: HTMLElement,
+function buildFansOption(
   model: BoardModel,
   days: string[],
   marks: Record<string, string>,
-) {
-  const width = element.clientWidth;
-  const height = element.clientHeight;
-  if (width < 60 || height < 60) return;
-  const L = 40;
-  const R = 56;
-  const T = 22;
-  const B = 20;
-  const n = days.length;
-  const pw = width - L - R;
-  const ph = height - T - B;
-  const band = pw / Math.max(n - 1, 1);
+): EChartsCoreOption | null {
   const series = model.FANP.map((platform) => {
     const arr: Array<number | null> = [];
     let last: number | null = null;
@@ -656,234 +821,328 @@ function drawFans(
     }
     return { p: platform, arr };
   }).filter((row) => row.arr.some((value) => value != null));
-  if (!series.length) {
-    element.innerHTML =
-      '<div class="empty" style="position:absolute;inset:0">还没有粉丝记录</div>';
-    return;
-  }
+  if (!series.length) return null;
+
   const totals = days.map((_, index) =>
     series.reduce((total, row) => total + (row.arr[index] ?? 0), 0),
   );
-  const top = niceMax(Math.max(...totals, 1));
-  const X = (index: number) => L + (n < 2 ? pw / 2 : index * band);
-  const Y = (value: number) => T + ph - (value / top) * ph;
-  let svg = `<svg width="${width}" height="${height}"><defs>${series
-    .map(
-      (row) =>
-        `<linearGradient id="fg-${row.p}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--p-${row.p})" stop-opacity=".78"/><stop offset="1" stop-color="var(--p-${row.p})" stop-opacity=".3"/></linearGradient>`,
-    )
-    .join("")}</defs>`;
-  for (const value of [0, top / 2, top])
-    svg += `<line x1="${L}" x2="${width - R}" y1="${Y(value)}" y2="${Y(value)}" stroke="rgba(0,0,0,.07)"/><text x="${L - 6}" y="${Y(value) + 4}" text-anchor="end" font-size="11" fill="var(--t3)">${fmt(value)}</text>`;
-  const acc = days.map(() => 0);
-  const points: Array<Array<[number, number, number]>> = series.map(() => []);
-  series.forEach((row, index) =>
-    days.forEach((_, dayIndex) => {
-      const base = acc[dayIndex] ?? 0;
-      acc[dayIndex] = base + (row.arr[dayIndex] ?? 0);
-      points[index]!.push([X(dayIndex), Y(acc[dayIndex]!), Y(base)]);
-    }),
-  );
-  series.forEach((row, index) => {
-    const topPoints = points[index]!;
-    const bottomPoints = [...topPoints].reverse();
-    svg += `<path d="M${topPoints
-      .map((point) => `${point[0].toFixed(1)},${point[1].toFixed(1)}`)
-      .join(" L")} L${bottomPoints
-      .map((point) => `${point[0].toFixed(1)},${point[2].toFixed(1)}`)
-      .join(" L")} Z" fill="url(#fg-${row.p})"/>`;
-  });
-  svg += `<polyline points="${totals
-    .map((value, index) => `${X(index).toFixed(1)},${Y(value).toFixed(1)}`)
-    .join(" ")}" fill="none" stroke="var(--t1)" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity=".55"/>`;
-  svg += `<circle cx="${X(n - 1).toFixed(1)}" cy="${Y(totals[n - 1]!).toFixed(1)}" r="4" fill="var(--accent)" stroke="#fff" stroke-width="1.5"/><text x="${(X(n - 1) + 8).toFixed(1)}" y="${(Y(totals[n - 1]!) + 4).toFixed(1)}" font-size="13" font-weight="700" fill="var(--t1)">${fmt(totals[n - 1])}</text>`;
-  let lastLabel = -1e9;
-  days.forEach((day, index) => {
+  const labels = days.map((d) => d.slice(5));
+
+  // Build release-day markLines with spacing guard so labels never overlap each other or end total
+  const markLineData: Array<Record<string, unknown>> = [];
+  const n = days.length;
+  let lastLabelIdx = -999;
+  days.forEach((day, idx) => {
     const mark = marks[day];
-    const x = X(index);
-    if (mark) {
-      const next = days[index + 1] && marks[days[index + 1]!];
-      const previous = days[index - 1] && marks[days[index - 1]!];
-      let label = next ? "" : previous ? `${previous} / ${mark}` : mark;
-      if (label && x - lastLabel < 130) label = "";
-      else if (label) {
-        lastLabel = x;
-        if (label.length > 14) label = `${label.slice(0, 13)}…`;
-      }
-      svg += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T - 6}" y2="${T + ph}" stroke="var(--accent)" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
-      if (label)
-        svg += `<text x="${x.toFixed(1)}" y="${T - 9}" text-anchor="${index > n - 3 ? "end" : "middle"}" font-size="11" font-weight="600" fill="var(--accent)">${label}</text>`;
+    if (!mark) return;
+    const next = days[idx + 1] && marks[days[idx + 1]!];
+    const prev = days[idx - 1] && marks[days[idx - 1]!];
+    let text = next ? "" : prev ? `${prev} / ${mark}` : mark;
+    // Require generous spacing between labels and reserve right edge for total badge
+    if (text && (idx - lastLabelIdx < 10 || idx >= n - 5)) text = "";
+    else if (text) {
+      lastLabelIdx = idx;
+      if (text.length > 8) text = `${text.slice(0, 7)}…`;
     }
-    const net = index ? totals[index]! - totals[index - 1]! : 0;
-    if (net)
-      svg += `<circle cx="${x.toFixed(1)}" cy="${Y(totals[index]!).toFixed(1)}" r="3.2" fill="${net > 0 ? "var(--good)" : "var(--crit)"}" stroke="#fff" stroke-width="1.2"/>`;
-    const tip = `${day.slice(5)}${mark ? `  ${mark} 发布` : ""}\n${series
-      .map((row) => {
-        const value = row.arr[index] ?? 0;
-        const delta = value - (index ? (row.arr[index - 1] ?? 0) : value);
-        return `${model.PN[row.p]} ${fmt(value)}${delta ? `（${sgn(delta)}）` : ""}`;
-      })
-      .join("\n")}\n合计 ${fmt(totals[index])}`;
-    svg += `<rect x="${(x - band / 2).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" fill="transparent" data-tip="${tip}"/>`;
+    markLineData.push({
+      xAxis: idx,
+      lineStyle: {
+        color: "rgba(0, 113, 227, 0.42)",
+        type: "dashed",
+        width: 1,
+      },
+      label: text
+        ? {
+            show: true,
+            position: "end",
+            distance: 5,
+            align: idx < 4 ? "left" : "center",
+            formatter: text,
+            color: "#0071e3",
+            fontSize: 10,
+            fontWeight: 600,
+          }
+        : { show: false },
+    });
   });
-  days.forEach((day, index) => {
-    if ((index % 5 === 0 && n - 1 - index > 4) || index === n - 1)
-      svg += `<text x="${X(index).toFixed(1)}" y="${height - 5}" text-anchor="${index === n - 1 ? "end" : "middle"}" font-size="11" fill="var(--t3)">${day.slice(5)}</text>`;
-  });
-  element.innerHTML = `${svg}</svg>`;
-}
 
-function FansChart({ model }: { model: BoardModel }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const draw = () =>
-      drawFans(element, model, daysBack(30), model.marks);
-    draw();
-    const observer = new ResizeObserver(draw);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [model]);
-  return <div className="pb chart" id="c-fans" ref={ref} />;
-}
+  const lastTotal = totals[n - 1] ?? 0;
 
-function Sparkline({ model, platform }: { model: BoardModel; platform: string }) {
-  const points = sparkPoints(model.F, platform);
-  if (points.length < 3) return null;
-  const values = points.map((point) => point.value);
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  const W = 200;
-  const H = 40;
-  const X = (index: number) => (index / (points.length - 1)) * W;
-  const Y = (value: number) =>
-    H - 3 - (high === low ? 0.5 : ((value - low) / (high - low)) * (H - 8));
-  const line = values
-    .map((value, index) => `${X(index).toFixed(1)},${Y(value).toFixed(1)}`)
-    .join(" ");
-  return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      preserveAspectRatio="none"
-      data-tip={`${model.PN[platform]} 近 ${points.length} 天\n${fmt(values[0])} → ${fmt(values[values.length - 1])}`}
-    >
-      <defs>
-        <linearGradient id={`sl-${platform}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor={`var(--p-${platform})`} stopOpacity=".22" />
-          <stop offset="1" stopColor={`var(--p-${platform})`} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={`0,${H} ${line} ${W},${H}`} fill={`url(#sl-${platform})`} />
-      <polyline
-        points={line}
-        fill="none"
-        stroke={`var(--p-${platform})`}
-        strokeWidth="2"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-function PlatformCard({ model, platform }: { model: BoardModel; platform: string }) {
-  const total = latest(model.F, platform);
-  const dayGain = gainN(model.F, platform, 1);
-  const weekGain = gainN(model.F, platform, 7);
-  const currentTask = taskOf(model.pageCur, platform);
-  const currentMetric = metricOf(model.pageCur, platform);
-  const refEpisode = model.pagePrev ?? model.ref;
-  const refMetric = metricOf(refEpisode, platform);
-  const online = currentTask?.state === "published";
-  return (
-    <div
-      className="panel pc"
-      style={{ "--c": `var(--p-${platform})` } as CSSProperties}
-    >
-      <div className="nm">
-        <LegacyLogo platform={platform} dark />
-        {model.PN[platform]}
-        <small>{FAN_WORD[platform] ?? "粉丝"}</small>
-      </div>
-      <div className="val">{kfmt(total)}</div>
-      <div className="gl">
-        <GainPill label="今日" value={dayGain} />
-        <GainPill label="7 天" value={weekGain} />
-        {dayGain == null && weekGain == null ? (
-          <span className="gpill">今天开始记录</span>
-        ) : null}
-      </div>
-      <div className="sp">
-        <Sparkline model={model} platform={platform} />
-      </div>
-      <div className="ft">
-        <div>
-          <span title={model.pageCur?.name ?? ""}>{model.pageCur?.nick ?? "本期"}</span>
-          <b>
-            {online && currentMetric
-              ? fmt(currentMetric.views)
-              : currentTask
-                ? currentTask.stateCn
-                : "–"}
-          </b>
-        </div>
-        <div>
-          {refEpisode ? (
-            <span title={refEpisode.name}>{refEpisode.nick}</span>
-          ) : (
-            "上期"
-          )}
-          <b>
-            {refMetric ? fmt(refMetric.views) : "–"}
-            {refMetric && (refMetric.views ?? 0) >= 50 ? (
-              <span
-                style={{
-                  display: "block",
-                  fontWeight: 400,
-                  fontSize: 11.5,
-                  color: "var(--t3)",
-                }}
-              >
-                互动率 {pct(inter(refMetric), refMetric.views ?? 0, 1)}
+  return {
+    animationDuration: 420,
+    animationEasing: "cubicOut",
+    grid: {
+      left: 44,
+      right: 16,
+      top: markLineData.length ? 28 : 14,
+      bottom: 22,
+      containLabel: false,
+    },
+    tooltip: {
+      ...ECHART_TOOLTIP_BASE,
+      trigger: "axis",
+      axisPointer: {
+        type: "line",
+        lineStyle: { color: "rgba(15, 23, 42, 0.2)", type: "dashed" },
+      },
+      formatter: (params: unknown) => {
+        const list = Array.isArray(params) ? params : [];
+        const idx = (list[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0;
+        const day = days[idx];
+        if (!day) return "";
+        const mark = marks[day];
+        const total = totals[idx] ?? 0;
+        const prevTotal = idx > 0 ? (totals[idx - 1] ?? total) : total;
+        const totalDelta = total - prevTotal;
+        const badge = mark
+          ? `<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:#e6f0fc;color:#0071e3;font-size:10px;font-weight:600">${escapeTooltipHtml(mark)} 发布</span>`
+          : "";
+        const rowsHtml = [...series]
+          .sort((a, b) => (b.arr[idx] ?? 0) - (a.arr[idx] ?? 0))
+          .map((row) => {
+            const val = row.arr[idx] ?? 0;
+            const prevVal = idx > 0 ? (row.arr[idx - 1] ?? val) : val;
+            const delta = val - prevVal;
+            const deltaHtml = delta
+              ? `<span style="margin-left:4px;font-size:10.5px;color:${delta > 0 ? "#1f9d4c" : "#d70015"}">${sgn(delta)}</span>`
+              : "";
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;line-height:1.6">
+              <span style="display:inline-flex;align-items:center;gap:6px;color:#52525b">
+                <i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${platformColor(row.p)}"></i>
+                ${escapeTooltipHtml(model.PN[row.p] ?? row.p)}
               </span>
-            ) : null}
-          </b>
+              <span><b style="color:#1d1d1f">${fmt(val)}</b>${deltaHtml}</span>
+            </div>`;
+          })
+          .join("");
+        const totalDeltaHtml = totalDelta
+          ? `<span style="margin-left:4px;font-size:10.5px;color:${totalDelta > 0 ? "#1f9d4c" : "#d70015"}">${sgn(totalDelta)}</span>`
+          : "";
+        return `<div style="font-weight:600;margin-bottom:4px;display:flex;align-items:center">${escapeTooltipHtml(day.slice(5))}${badge}</div>
+          ${rowsHtml}
+          <div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(15,23,42,0.08);display:flex;justify-content:space-between;font-weight:600">
+            <span>合计</span>
+            <span>${fmt(total)}${totalDeltaHtml}</span>
+          </div>`;
+      },
+    },
+    xAxis: {
+      type: "category",
+      boundaryGap: false,
+      data: labels,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: "#86868b",
+        fontSize: 10.5,
+        interval: (index: number) =>
+          (index % 5 === 0 && n - 1 - index > 3) || index === n - 1,
+      },
+    },
+    yAxis: {
+      type: "value",
+      min: 0,
+      splitNumber: 2,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: "rgba(15, 23, 42, 0.065)", type: "dashed" } },
+      axisLabel: {
+        color: "#86868b",
+        fontSize: 10.5,
+        formatter: (value: number) => kfmt(value),
+      },
+    },
+    series: [
+      ...series.map((row) => {
+        const color = platformColor(row.p);
+        return {
+          name: model.PN[row.p] ?? row.p,
+          type: "line",
+          stack: "fans",
+          smooth: 0.2,
+          showSymbol: false,
+          lineStyle: { width: 0.6, color: hexToRgba(color, 0.6) },
+          itemStyle: { color },
+          areaStyle: {
+            color: {
+              type: "linear",
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: hexToRgba(color, 0.72) },
+                { offset: 1, color: hexToRgba(color, 0.24) },
+              ],
+            },
+          },
+          data: row.arr.map((v) => v ?? 0),
+        };
+      }),
+      {
+        name: "合计",
+        type: "line",
+        smooth: 0.2,
+        symbol: "circle",
+        symbolSize: (_val: number, params: { dataIndex: number }) =>
+          params.dataIndex === n - 1 ? 7 : 0,
+        z: 6,
+        lineStyle: { width: 1.8, color: "rgba(29, 29, 31, 0.58)" },
+        itemStyle: {
+          color: "#0071e3",
+          borderColor: "#ffffff",
+          borderWidth: 2,
+        },
+        markLine: markLineData.length
+          ? {
+              silent: true,
+              symbol: ["none", "none"],
+              animation: false,
+              data: markLineData,
+            }
+          : undefined,
+        data: totals.map((val, idx) =>
+          idx === n - 1
+            ? {
+                value: val,
+                label: {
+                  show: true,
+                  position: "left",
+                  distance: 6,
+                  formatter: kfmt(lastTotal),
+                  color: "#1d1d1f",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  backgroundColor: "rgba(255,255,255,0.85)",
+                  padding: [1, 5],
+                  borderRadius: 4,
+                },
+              }
+            : val,
+        ),
+      },
+    ],
+  };
+}
+
+function FansPanel({
+  model,
+  demo,
+  busy,
+  onCollectFollowers,
+}: {
+  model: BoardModel;
+  demo?: boolean;
+  busy: boolean;
+  onCollectFollowers: () => void;
+}) {
+  const hasFans = model.fanRows.some((r) => r.raw != null);
+  const chartOption = useMemo(
+    () => (hasFans ? buildFansOption(model, daysBack(30), model.marks) : null),
+    [model, hasFans],
+  );
+
+  const compSegments = model.fanRows
+    .filter((row) => (row.raw ?? 0) > 0)
+    .map((row) => (
+      <i
+        key={row.p}
+        style={{
+          flex: `${row.raw} 1 0`,
+          background: `var(--p-${row.p})`,
+        }}
+        data-tip={`${model.PN[row.p]} ${fmt(row.raw)} · 占 ${model.fSum ? (((row.raw ?? 0) / model.fSum) * 100).toFixed(1) : 0}%`}
+      />
+    ));
+  const g1 = model.g1.length ? model.g1.reduce((a, b) => a + b, 0) : null;
+  const g7 = model.g7.length ? model.g7.reduce((a, b) => a + b, 0) : null;
+  const g30 = model.g30.length ? model.g30.reduce((a, b) => a + b, 0) : null;
+
+  return (
+    <div className="ops-panel">
+      <div className="ops-panel-head">
+        <h3>粉丝总览</h3>
+        <span className="ops-panel-note">{model.FANP.length} 个启用平台</span>
+      </div>
+      <div className="ops-fans-head">
+        <div className="ops-fans-total">{hasFans ? fmt(model.fansTotal) : "–"}</div>
+        <div className="ops-fans-gains">
+          <GainPill label="今日" value={g1} />
+          <GainPill label="7 天" value={g7} />
+          <GainPill label="30 天" value={g30} />
         </div>
       </div>
+      <div className="ops-comp-bar">
+        {compSegments.length ? compSegments : <i style={{ flex: 1, background: "transparent" }} />}
+      </div>
+      <div className="ops-comp-legend">
+        {model.fanRows.map((row) => (
+          <span className={row.raw == null ? "zero" : ""} key={row.p}>
+            <i style={{ background: `var(--p-${row.p})` }} />
+            {model.PN[row.p]}
+            <b>{row.raw == null ? "–" : kfmt(row.raw)}</b>
+            {row.raw != null && model.fSum ? (
+              <small>{((row.raw / model.fSum) * 100).toFixed(0)}%</small>
+            ) : null}
+          </span>
+        ))}
+      </div>
+      <div className="ops-fans-sub">
+        <span>近 30 天走势（各平台堆叠）</span>
+      </div>
+      {hasFans && chartOption ? (
+        <div className="ops-fans-chart">
+          <EChart option={chartOption} ariaLabel="近 30 天粉丝堆叠走势图" />
+        </div>
+      ) : (
+        <div className="ops-inline-empty">
+          <span>还没有粉丝记录</span>
+          {!demo ? (
+            <Button size="sm" disabled={busy} onClick={onCollectFollowers}>
+              {busy ? "采集中…" : "立即采集粉丝"}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
 
-function insightRows(model: BoardModel): Array<{
-  kind: string;
-  tag: string;
-  html: string;
-}> {
-  const out: Array<{ kind: string; tag: string; html: string }> = [];
-  const add = (kind: string, tag: string, html: string) =>
-    out.push({ kind, tag, html });
+function buildInsights(
+  model: BoardModel,
+): Array<{ tone: "good" | "info"; tag: string; node: ReactNode }> {
+  const out: Array<{ tone: "good" | "info"; tag: string; node: ReactNode }> = [];
+  const pn = (p: string) => model.PN[p] ?? p;
+
   const g7 = model.FANP.map((platform) => ({
     p: platform,
     v: gainN(model.F, platform, 7),
   }))
-    .filter(
-      (row): row is { p: string; v: number } => row.v != null,
-    )
+    .filter((row): row is { p: string; v: number } => row.v != null)
     .sort((a, b) => b.v - a.v);
   if (g7.length) {
     const total = g7.reduce((sum, row) => sum + row.v, 0);
-    add(
-      "k3",
-      "涨粉",
-      `近 7 天涨粉最多的是<b>${model.PN[g7[0]!.p]} ${sgn(g7[0]!.v)}</b>${
-        g7.length > 1
-          ? `，占 ${g7.map((row) => model.PN[row.p]).join("、")} 合计 ${sgn(total)} 的 <b>${pct(g7[0]!.v, total)}</b>`
-          : ""
-      }。`,
-    );
+    out.push({
+      tone: "good",
+      tag: "涨粉",
+      node: (
+        <>
+          近 7 天涨粉最多的是{" "}
+          <b>
+            {pn(g7[0]!.p)} {sgn(g7[0]!.v)}
+          </b>
+          {g7.length > 1 ? (
+            <>
+              ，占 {g7.length} 平台合计 {sgn(total)} 的{" "}
+              <b>{pct(g7[0]!.v, total)}</b>
+            </>
+          ) : null}
+          。
+        </>
+      ),
+    });
   }
+
   if (model.ref?.schedule) {
     const day0 = model.ref.schedule.slice(0, 10);
     const platforms = model.FANP.filter(
@@ -891,9 +1150,7 @@ function insightRows(model: BoardModel): Array<{
     );
     const base: number[] = [];
     for (let i = 1; i <= 7; i++) {
-      const day = new Date(
-        new Date(day0 + "T12:00").getTime() - i * 864e5,
-      );
+      const day = new Date(new Date(day0 + "T12:00").getTime() - i * 864e5);
       const dayText = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
       const values = platforms
         .map((platform) => netOn(model.F, platform, dayText))
@@ -908,712 +1165,297 @@ function insightRows(model: BoardModel): Array<{
     const avg = base.length
       ? base.reduce((a, b) => a + b, 0) / base.length
       : 0;
-    if (platforms.length && avg > 0)
-      add(
-        "k3",
-        "发布日",
-        `「${model.ref.nick}」发布当天，${platforms
-          .map((platform) => model.PN[platform])
-          .join("、")}一共涨了 <b>${fmt(on)}</b> 粉，${
-          on >= avg
-            ? `是此前 7 天日均（${fmt(avg)}）的 <b>${(on / avg).toFixed(1)} 倍</b>`
-            : `比此前 7 天日均（${fmt(avg)}）<b>少 ${((1 - on / avg) * 100).toFixed(0)}%</b>，这一期当天没有带来额外涨粉`
-        }。`,
-      );
+    if (platforms.length && avg > 0) {
+      out.push({
+        tone: "good",
+        tag: "发布日",
+        node: (
+          <>
+            「{model.ref.nick}」发布当天合计涨粉 <b>{fmt(on)}</b>，
+            {on >= avg ? (
+              <>
+                是此前 7 天日均（{fmt(avg)}）的{" "}
+                <b>{(on / avg).toFixed(1)} 倍</b>
+              </>
+            ) : (
+              <>
+                比此前 7 天日均（{fmt(avg)}）
+                <b>少 {((1 - on / avg) * 100).toFixed(0)}%</b>
+              </>
+            )}
+            。
+          </>
+        ),
+      });
+    }
   }
+
   if (model.ref) {
     const rows = model.PL.map((platform) => ({
       p: platform,
       m: metricOf(model.ref, platform),
     }))
       .filter(
-        (row): row is { p: string; m: NonNullable<ReturnType<typeof metricOf>> } =>
-          Boolean(row.m && (row.m.views ?? 0) >= 200),
+        (
+          row,
+        ): row is {
+          p: string;
+          m: NonNullable<ReturnType<typeof metricOf>>;
+        } => Boolean(row.m && (row.m.views ?? 0) >= 200),
       )
       .map((row) => ({
         ...row,
         r: inter(row.m) / (row.m.views ?? 1),
         f: (row.m.favorites ?? 0) / (row.m.views ?? 1),
       }));
-    const top = [...rows].sort(
-      (a, b) => (b.m.views ?? 0) - (a.m.views ?? 0),
-    )[0];
-    if (top && model.ref.views)
-      add(
-        "k2",
-        "播放",
-        `「${model.ref.nick}」<b>${pct(top.m.views ?? 0, model.ref.views)}</b> 的播放来自<b>${model.PN[top.p]}</b>（${fmt(top.m.views)} / ${fmt(model.ref.views)}）。`,
-      );
+    const top = [...rows].sort((a, b) => (b.m.views ?? 0) - (a.m.views ?? 0))[0];
+    if (top && model.ref.views) {
+      out.push({
+        tone: "info",
+        tag: "播放",
+        node: (
+          <>
+            「{model.ref.nick}」<b>{pct(top.m.views ?? 0, model.ref.views)}</b>{" "}
+            的播放来自 <b>{pn(top.p)}</b>（{fmt(top.m.views)} /{" "}
+            {fmt(model.ref.views)}）。
+          </>
+        ),
+      });
+    }
     const byRate = [...rows].sort((a, b) => b.r - a.r);
     if (byRate.length >= 2) {
       const first = byRate[0]!;
       const last = byRate[byRate.length - 1]!;
-      add(
-        "",
-        "互动",
-        `互动率最高的是<b>${model.PN[first.p]} ${(first.r * 100).toFixed(1)}%</b>，最低的是${model.PN[last.p]} ${(last.r * 100).toFixed(1)}%，相差 <b>${(first.r / Math.max(last.r, 0.0001)).toFixed(0)} 倍</b>。`,
-      );
+      out.push({
+        tone: "info",
+        tag: "互动",
+        node: (
+          <>
+            互动率最高的是{" "}
+            <b>
+              {pn(first.p)} {(first.r * 100).toFixed(1)}%
+            </b>
+            ，最低的是 {pn(last.p)} {(last.r * 100).toFixed(1)}%，相差{" "}
+            <b>{(first.r / Math.max(last.r, 0.0001)).toFixed(1)} 倍</b>。
+          </>
+        ),
+      });
     }
-    const byFavorites = rows
+    const byFav = rows
       .filter((row) => row.m.favorites != null)
       .sort((a, b) => b.f - a.f)[0];
-    if (byFavorites && byFavorites.f > 0)
-      add(
-        "",
-        "收藏",
-        `<b>${model.PN[byFavorites.p]}</b>每 100 次播放有 <b>${(byFavorites.f * 100).toFixed(1)}</b> 个收藏，是各平台里最把这期当干货存的。`,
-      );
-  }
-  if (model.data.siteOn && !model.data.siteSalesOnly) {
-    const channels = model.data.site.channels
-      .filter(
-        (channel) =>
-          ["bilibili", "douyin", "xiaohongshu", "twitter", "youtube"].includes(
-            channel.source,
-          ) && (channel.reg ?? 0) >= 50,
-      )
-      .map((channel) => ({
-        ...channel,
-        r: (channel.vip ?? 0) / (channel.reg ?? 1),
-      }))
-      .sort((a, b) => b.r - a.r);
-    if (channels.length >= 2) {
-      const first = channels[0]!;
-      const last = channels[channels.length - 1]!;
-      add(
-        "k4",
-        "转化",
-        `知识站里，来自<b>${first.label}</b>的注册有 <b>${(first.r * 100).toFixed(1)}%</b> 成了会员；${last.label} 带来 ${fmt(last.reg)} 个注册，只有 ${(last.r * 100).toFixed(1)}%。`,
-      );
+    if (byFav && byFav.f > 0) {
+      out.push({
+        tone: "info",
+        tag: "收藏",
+        node: (
+          <>
+            <b>{pn(byFav.p)}</b> 每 100 次播放有{" "}
+            <b>{(byFav.f * 100).toFixed(1)}</b> 个收藏，干货留存最高。
+          </>
+        ),
+      });
     }
   }
   return out.slice(0, 6);
 }
 
-function Insights({ model }: { model: BoardModel }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const rows = insightRows(model);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const fit = () => {
-      const children = [...element.children] as HTMLElement[];
-      children.forEach((child) => {
-        child.style.display = "";
-      });
-      if (window.innerWidth <= 1100) return;
-      for (let index = children.length - 1; index > 0; index--) {
-        if (element.scrollHeight <= element.clientHeight + 2) break;
-        children[index]!.style.display = "none";
-      }
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [model]);
-  if (!rows.length)
-    return (
-      <div className="panel">
-        <div className="ph">
-          <h3>数据分析</h3>
-          <span className="note">按规则自动算，每天更新</span>
-        </div>
-        <div className="pb ins">
-          <div className="empty">数据还不够，过两天这里会有结论</div>
-        </div>
-      </div>
-    );
-  return (
-    <div className="panel">
-      <div className="ph">
-        <h3>数据分析</h3>
-        <span className="note">按规则自动算，每天更新</span>
-      </div>
-      <div className="pb ins" ref={ref}>
-        {rows.map((row, index) => (
-          <div className="in" key={index}>
-            <em className={row.kind}>{row.tag}</em>
-            <div dangerouslySetInnerHTML={{ __html: row.html }} />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function FansPanel({ model }: { model: BoardModel }) {
-  const compSegments = model.fanRows
-    .filter((row) => (row.raw ?? 0) > 0)
-    .map((row) => (
-      <i
-        key={row.p}
-        style={{
-          flex: `${row.raw} 1 0`,
-          background: `var(--p-${row.p})`,
-        }}
-        data-tip={`${model.PN[row.p]} ${fmt(row.raw)} · 占 ${model.fSum ? (((row.raw ?? 0) / model.fSum) * 100).toFixed(1) : 0}%`}
-      />
-    ));
-  const compLegend = model.fanRows.map((row) => (
-    <span className={`cl${row.raw != null ? "" : " zero"}`} key={row.p}>
-      <i className="dot" style={{ background: `var(--p-${row.p})` }} />
-      {model.PN[row.p]}
-      <b>{row.raw == null ? "–" : fmt(row.raw)}</b>
-      <small>
-        {row.raw == null
-          ? "无记录"
-          : model.fSum
-            ? `${(((row.raw ?? 0) / model.fSum) * 100).toFixed(1)}%`
-            : "0.0%"}
-      </small>
-    </span>
-  ));
-  const g1 = model.g1.length
-    ? model.g1.reduce((a, b) => a + b, 0)
-    : null;
-  const g7 = model.g7.length
-    ? model.g7.reduce((a, b) => a + b, 0)
-    : null;
-  const g30 = model.g30.length
-    ? model.g30.reduce((a, b) => a + b, 0)
-    : null;
-  return (
-    <div className="panel fans">
-      <div className="ph">
-        <h3>粉丝</h3>
-        <span className="note">{model.FANP.length} 个平台合计，不含知识站</span>
-      </div>
-      <div className="headline">
-        <div className="val xl">{fmt(model.fansTotal)}</div>
-        <div className="g">
-          <GainPill label="今日" value={g1} />
-          <GainPill label="近 7 天" value={g7} />
-          <GainPill label="近 30 天" value={g30} />
-        </div>
-      </div>
-      <div className="fans-comp">
-        <div className="comp-bar">
-          {compSegments.length ? compSegments : <i />}
-        </div>
-        <div className="comp-legend">{compLegend}</div>
-      </div>
-      <div
-        className="ph"
-        style={{ margin: "8px 0 2px", flexWrap: "wrap", rowGap: 2 }}
-      >
-        <h3
-          style={{
-            fontSize: 12,
-            color: "var(--t2)",
-            fontWeight: 500,
-            whiteSpace: "nowrap",
-            flex: "1 1 100%",
-          }}
-        >
-          粉丝走势 · 近 30 天（各平台堆叠）
-        </h3>
-        <span
-          className="note"
-          style={{
-            flex: "1 1 100%",
-            textAlign: "left",
-            fontSize: 9.5,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-          }}
-        >
-          {model.FANP.filter(
-            (platform) => gainN(model.F, platform, 2) != null,
-          ).map((platform) => (
-            <span key={platform}>
-              <i
-                className="sw"
-                style={{
-                  width: 7,
-                  height: 7,
-                  margin: "0 4px 0 8px",
-                  background: `var(--p-${platform})`,
-                }}
-              />
-              {model.PN[platform]}
-            </span>
-          ))}
-        </span>
-      </div>
-      <FansChart model={model} />
-      <div className="cap">
-        <span className="ht">
-          {model.noHist.length
-            ? `${model.noHist.map((platform) => model.PN[platform]).join("、")}后台不给历史，从今天开始记；涨跌只统计${model.cover7.map((platform) => model.PN[platform]).join("、") || "有历史的平台"}`
-            : "全部平台都有记录"}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function salesUpdated(value: string | null): string {
-  return value && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat("zh-CN", {
-        timeZone: "Asia/Shanghai",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }).format(new Date(value))
-    : "未同步";
-}
-
-function SalesPeriods({
-  sales,
-}: {
-  sales: NonNullable<LegacyPublishBoard["site"]["sales"]>;
-}) {
-  const periods = [
-    ["today", "当天"],
-    ["week", "近 7 天"],
-    ["month", "近 30 天"],
-  ] as const;
-  return (
-    <div className="sales-periods">
-      {periods.map(([key, label]) => {
-        const period = sales.periods[key];
-        return (
-          <section className="sales-period" aria-label={label} key={key}>
-            <h4>
-              {label}
-              {key === "today" ? (
-                <span className="sales-live">进行中</span>
-              ) : null}
-            </h4>
-            <dl>
-              <div className="sales-paid">
-                <dt>支付金额</dt>
-                <dd>{salesMoney(period.revenue)}</dd>
-              </div>
-              <div>
-                <dt>支付订单</dt>
-                <dd>{fmt(period.orders)}</dd>
-              </div>
-              <div>
-                <dt>退款金额</dt>
-                <dd>{salesMoney(period.refund)}</dd>
-              </div>
-              <div>
-                <dt>支付净额</dt>
-                <dd>{salesMoney(period.net)}</dd>
-              </div>
-            </dl>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
-function SalesOrders({
-  sales,
-  limit,
-}: {
-  sales: NonNullable<LegacyPublishBoard["site"]["sales"]>;
-  limit: number;
-}) {
-  const orders = sales.recentOrders.slice(0, limit);
-  return (
-    <>
-      {sales.ordersError ? (
-        <p className="sales-error" role="status">
-          {sales.ordersError}
-        </p>
-      ) : null}
-      {orders.length ? (
-        <ol className="sales-orders">
-          {orders.map((order) => (
-            <li key={order.id} data-sales-order={order.id}>
-              <div className="sales-order-title" title={order.title}>
-                {order.title}
-              </div>
-              <b>{salesMoney(order.amount)}</b>
-              <time>{order.time?.slice(5, 16) || "–"}</time>
-              <span
-                className={`sales-state ${
-                  [
-                    "paid",
-                    "pending",
-                    "closed",
-                    "refunded",
-                    "refunding",
-                    "partial_refund",
-                  ].includes(order.kind ?? "")
-                    ? order.kind
-                    : ""
-                }`}
-              >
-                {order.status}
-              </span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <div className="sales-empty">
-          {sales.ordersSyncedAt ? "暂无订单" : "订单未同步"}
-        </div>
-      )}
-    </>
-  );
-}
-
-function SalesChart({
-  rows,
-}: {
-  rows: NonNullable<LegacyPublishBoard["site"]["sales"]>["trend"];
-}) {
-  const data = rows.slice(-30);
-  const max = niceMax(Math.max(1, ...data.map((row) => row.revenue ?? 0)));
-  const width = 640;
-  const left = 52;
-  const right = 8;
-  const top = 12;
-  const bottom = 24;
-  const height = 164;
-  const band = (width - left - right) / Math.max(1, data.length);
-  const y = (value: number) =>
-    top + (height - top - bottom) * (1 - value / max);
-  if (!data.length) return <div className="sales-empty">趋势未同步</div>;
-  return (
-    <svg
-      className="sales-chart"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label="近 30 天支付金额趋势"
-    >
-      {[0, max / 2, max].map((value) => (
-        <g key={value}>
-          <line
-            x1={left}
-            x2={width - right}
-            y1={y(value)}
-            y2={y(value)}
-          />
-          <text x={left - 8} y={y(value) + 4} textAnchor="end">
-            {value >= 10000 ? `${value / 10000}万` : fmt(value)}
-          </text>
-        </g>
-      ))}
-      {data.map((row, index) => {
-        const valid =
-          row.revenue != null && Number.isFinite(row.revenue);
-        const x = left + index * band + band * 0.18;
-        return (
-          <g key={row.day}>
-            {valid ? (
-              <rect
-                x={x.toFixed(1)}
-                y={y(row.revenue ?? 0).toFixed(1)}
-                width={(band * 0.64).toFixed(1)}
-                height={Math.max(
-                  (row.revenue ?? 0) > 0 ? 1 : 0,
-                  y(0) - y(row.revenue ?? 0),
-                ).toFixed(1)}
-                rx="2"
-                opacity={
-                  row.provisional
-                    ? ".5"
-                    : index >= data.length - 7
-                      ? "1"
-                      : ".35"
-                }
-              >
-                <title>
-                  {row.day} {salesMoney(row.revenue)}
-                  {row.provisional ? " 进行中" : ""}
-                </title>
-              </rect>
-            ) : null}
-            {index === 0 ||
-            index === data.length - 1 ||
-            (index % 7 === 0 && data.length - 1 - index >= 3) ? (
-              <text
-                x={(x + band * 0.32).toFixed(1)}
-                y={height - 5}
-                textAnchor={
-                  index === data.length - 1 ? "end" : "middle"
-                }
-              >
-                {row.day.slice(5)}
-              </text>
-            ) : null}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function SalesDashboard({
+function InsightsPanel({
   model,
-  onSync,
-  busy,
+  onNavigate,
 }: {
   model: BoardModel;
-  onSync: () => void;
-  busy: boolean;
+  onNavigate: (page: Page) => void;
 }) {
-  const sales = model.data.site.sales;
-  if (!sales) return <SalesStrip model={model} />;
-  const syncBusy =
-    busy ||
-    model.data.actions.some(
-      (action) => action.type === "board" && !action.done,
-    );
+  const rows = useMemo(() => buildInsights(model), [model]);
   return (
-    <section
-      className="panel sales-dashboard"
-      aria-label={`${model.PN.zsz}销售`}
+    <div className="ops-panel">
+      <div className="ops-panel-head">
+        <h3>数据结论</h3>
+        <span className="ops-panel-note">自动计算</span>
+      </div>
+      {rows.length ? (
+        <div className="ops-ins-list">
+          {rows.map((row, index) => (
+            <div className="ops-ins-row" key={index}>
+              <em className={row.tone === "good" ? "good" : ""}>{row.tag}</em>
+              <div>{row.node}</div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="ops-inline-empty">
+          <span>采到 2 天以上的播放或粉丝数据后，这里会自动总结涨粉与互动结论。</span>
+          <Button size="sm" onClick={() => onNavigate("traffic")}>
+            查看流量与粉丝
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Sparkline({
+  model,
+  platform,
+}: {
+  model: BoardModel;
+  platform: string;
+}) {
+  const points = useMemo(
+    () => sparkPoints(model.F, platform),
+    [model.F, platform],
+  );
+  const color = platformColor(platform);
+  const option = useMemo<EChartsCoreOption | null>(() => {
+    if (points.length < 2) return null;
+    const values = points.map((point) => point.value);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const padVal = high === low ? Math.max(1, high * 0.05) : (high - low) * 0.14;
+    return {
+      animationDuration: 300,
+      grid: { left: 2, right: 2, top: 4, bottom: 2, containLabel: false },
+      tooltip: {
+        ...ECHART_TOOLTIP_BASE,
+        trigger: "axis",
+        padding: [4, 8],
+        axisPointer: {
+          type: "line",
+          lineStyle: { color: hexToRgba(color, 0.35), width: 1 },
+        },
+        formatter: (params: unknown) => {
+          const item = (Array.isArray(params) ? params[0] : params) as
+            | { name?: string; value?: number }
+            | undefined;
+          if (!item) return "";
+          return `<span style="font-size:11px;color:#6e6e73">${escapeTooltipHtml(item.name ?? "")}</span> <b style="margin-left:4px;font-size:11.5px;color:#1d1d1f">${fmt(item.value)}</b>`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        boundaryGap: false,
+        show: false,
+        data: points.map((p) => p.day.slice(5)),
+      },
+      yAxis: {
+        type: "value",
+        show: false,
+        min: Math.max(0, low - padVal),
+        max: high + padVal,
+      },
+      series: [
+        {
+          type: "line",
+          smooth: 0.3,
+          showSymbol: false,
+          symbol: "circle",
+          symbolSize: 4,
+          lineStyle: { width: 2, color },
+          itemStyle: { color, borderColor: "#fff", borderWidth: 1 },
+          areaStyle: {
+            color: {
+              type: "linear",
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: hexToRgba(color, 0.24) },
+                { offset: 1, color: hexToRgba(color, 0) },
+              ],
+            },
+          },
+          data: values,
+        },
+      ],
+    };
+  }, [color, points]);
+
+  if (!option) return null;
+  return (
+    <EChart
+      option={option}
+      ariaLabel={`${model.PN[platform] ?? platform} 粉丝趋势`}
+    />
+  );
+}
+
+function PlatformCard({
+  model,
+  platform,
+}: {
+  model: BoardModel;
+  platform: string;
+}) {
+  const total = latest(model.F, platform);
+  const dayGain = gainN(model.F, platform, 1);
+  const weekGain = gainN(model.F, platform, 7);
+  const currentTask = taskOf(model.pageCur, platform);
+  const currentMetric = metricOf(model.pageCur, platform);
+  const refEpisode = model.pagePrev ?? model.ref;
+  const refMetric = metricOf(refEpisode, platform);
+  const online = currentTask?.state === "published";
+  return (
+    <div
+      className="ops-panel ops-pc"
+      style={{ "--c": `var(--p-${platform})` } as CSSProperties}
     >
-      <header className="sales-header">
-        <h3>{model.PN.zsz}</h3>
-        <time>更新 {salesUpdated(sales.syncedAt)}</time>
-        <div className="sales-controls">
-          <button
-            type="button"
-            className="btn"
-            data-sales-sync
-            aria-label="同步小鹅通数据"
-            disabled={syncBusy}
-            onClick={onSync}
-          >
-            {syncBusy ? "同步中…" : "同步"}
-          </button>
-          <a href="#/convert">销售详情 ›</a>
+      <div className="ops-pc-nm">
+        <LegacyLogo platform={platform} dark size={22} />
+        <span>{model.PN[platform]}</span>
+        <small>{FAN_WORD[platform] ?? "粉丝"}</small>
+      </div>
+      <div className="ops-pc-val">{kfmt(total)}</div>
+      <div className="ops-pc-gl">
+        <GainPill label="今日" value={dayGain} />
+        <GainPill label="7 天" value={weekGain} />
+        {dayGain == null && weekGain == null ? (
+          <span className="ops-pill">{total == null ? "待采集" : "首日记录"}</span>
+        ) : null}
+      </div>
+      <div className="ops-pc-sp">
+        <Sparkline model={model} platform={platform} />
+      </div>
+      <div className="ops-pc-ft">
+        <div>
+          <span title={model.pageCur?.name ?? ""}>
+            {model.pageCur?.nick ?? "本期"}
+          </span>
+          <b>
+            {online && currentMetric
+              ? kfmt(currentMetric.views)
+              : currentTask
+                ? currentTask.stateCn
+                : "–"}
+          </b>
         </div>
-      </header>
-      <SalesPeriods sales={sales} />
-      {sales.error ? (
-        <p className="sales-error" role="status">
-          {sales.error}
-        </p>
-      ) : null}
-      <div className="sales-bottom">
-        <div className="sales-trend">
-          <h4>近 30 天支付金额</h4>
-          <SalesChart rows={sales.trend} />
-        </div>
-        <div className="sales-activity">
-          <h4>
-            订单动态 <time>{salesUpdated(sales.ordersSyncedAt)}</time>
-          </h4>
-          <SalesOrders sales={sales} limit={5} />
+        <div>
+          <span title={refEpisode?.name ?? ""}>
+            {refEpisode ? refEpisode.nick : "上期"}
+          </span>
+          <b>{refMetric ? kfmt(refMetric.views) : "–"}</b>
         </div>
       </div>
-    </section>
+    </div>
   );
 }
 
-function SalesStrip({ model }: { model: BoardModel }) {
-  if (!model.data.siteOn) return null;
-  if (model.data.siteSalesOnly) {
-    return (
-      <a className="panel strip" href="#/convert">
-        <h3>{model.PN.zsz}</h3>
-        <span>{model.data.site.sales ? "" : "未同步"}</span>
-        <span className="go">销售详情 ›</span>
-      </a>
-    );
-  }
-  const week = model.l7;
-  const sum = (key: "reg" | "vip" | "orders" | "revenue") =>
-    week.reduce((total, row) => total + (row[key] ?? 0), 0);
-  const feed = model.data.feed[0];
-  return (
-    <a className="panel strip" href="#/convert">
-      <h3>{model.PN.zsz} · 近 7 天</h3>
-      <span>
-        新注册<b>{fmt(sum("reg"))}</b>
-      </span>
-      <span>
-        新会员<b>{fmt(sum("vip"))}</b>
-      </span>
-      <span>
-        订单<b>{fmt(sum("orders"))}</b>
-      </span>
-      <span>
-        收入<b>¥{fmt(sum("revenue"))}</b>
-      </span>
-      <span className="feedline">
-        {feed
-          ? `最近动态：${new Date(feed.ts).getHours().toString().padStart(2, "0")}:${new Date(feed.ts).getMinutes().toString().padStart(2, "0")} ${feed.nick ? `「${feed.nick}」` : ""}${feed.platform} ${feed.action}${feed.result ? ` · ${feed.result}` : ""}`
-          : ""}
-      </span>
-      <span className="go">转化详情 ›</span>
-    </a>
-  );
-}
-
-function useTooltip(
-  ref: React.RefObject<HTMLDivElement | null>,
-  model: BoardModel | null,
-) {
-  useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const tip = root.querySelector<HTMLElement>("#tip");
-    if (!tip) return;
-    const move = (event: MouseEvent) => {
-      const target = (event.target as HTMLElement | null)?.closest?.(
-        "[data-tip]",
-      ) as HTMLElement | null;
-      if (!target) {
-        tip.style.display = "none";
-        return;
-      }
-      tip.textContent = target.dataset.tip ?? "";
-      tip.style.display = "block";
-      const width = tip.offsetWidth;
-      tip.style.left = `${Math.min(window.innerWidth - width - 8, event.clientX + 14)}px`;
-      tip.style.top = `${Math.max(8, event.clientY - 34)}px`;
-    };
-    root.addEventListener("mousemove", move);
-    return () => root.removeEventListener("mousemove", move);
-  }, [ref, model]);
-}
-
-function useTilt(
-  ref: React.RefObject<HTMLDivElement | null>,
-  model: BoardModel | null,
-) {
-  useEffect(() => {
-    if (!window.matchMedia("(hover:hover)").matches) return;
-    const root = ref.current;
-    if (!root) return;
-    let last: HTMLElement | null = null;
-    const move = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      const hero = target?.closest?.(".hero") as HTMLElement | null;
-      if (hero) {
-        const rect = hero.getBoundingClientRect();
-        const cover = hero.querySelector(".cv") as HTMLElement | null;
-        if (cover) {
-          cover.style.setProperty(
-            "--hy",
-            `${(((event.clientX - rect.left) / rect.width - 0.5) * 22).toFixed(2)}deg`,
-          );
-          cover.style.setProperty(
-            "--hx",
-            `${((0.5 - (event.clientY - rect.top) / rect.height) * 14).toFixed(2)}deg`,
-          );
-        }
-      } else {
-        const cover = root.querySelector(".hero .cv") as HTMLElement | null;
-        if (cover) {
-          cover.style.setProperty("--hy", "0deg");
-          cover.style.setProperty("--hx", "0deg");
-        }
-      }
-      const element = target?.closest?.(".panel:not(.hero),.node") as HTMLElement | null;
-      if (last && last !== element) {
-        last.style.setProperty("--rx", "0deg");
-        last.style.setProperty("--ry", "0deg");
-      }
-      last = element;
-      if (!element) return;
-      const rect = element.getBoundingClientRect();
-      const x = (event.clientX - rect.left) / rect.width;
-      const y = (event.clientY - rect.top) / rect.height;
-      const k = Math.min(1, 420 / rect.width) * 2.2;
-      element.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
-      element.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
-      element.style.setProperty("--ry", `${((x - 0.5) * k).toFixed(2)}deg`);
-      element.style.setProperty("--rx", `${((0.5 - y) * k).toFixed(2)}deg`);
-    };
-    root.addEventListener("mousemove", move);
-    return () => root.removeEventListener("mousemove", move);
-  }, [ref, model]);
-}
-
-function fitOne(element: HTMLElement | null): boolean {
-  if (!element) return false;
-  const span = (element.querySelector(".ht") as HTMLElement | null) ?? element;
-  element.classList.remove("scroll");
-  element.style.removeProperty("--dx");
-  span.style.transform = "";
-  const available =
-    element.clientWidth || element.parentElement?.clientWidth || 0;
-  const width = span.getBoundingClientRect().width;
-  if (!available || width <= available + 1) return false;
-  const dx = Math.ceil(width - available + 12);
-  element.style.setProperty("--dx", `-${dx}px`);
-  element.style.setProperty(
-    "--dur",
-    `${Math.max(8, Math.min(22, Math.round(dx / 6) + 8))}s`,
-  );
-  element.classList.add("scroll");
-  return true;
-}
-
-function useFitText(
-  ref: React.RefObject<HTMLDivElement | null>,
-  model: BoardModel | null,
-) {
-  useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const fit = () => {
-      fitOne(root.querySelector(".hero h2"));
-      root.querySelectorAll<HTMLElement>(".fans .cap").forEach((element) => {
-        fitOne(element);
-      });
-    };
-    const frame = requestAnimationFrame(fit);
-    const observer = new ResizeObserver(fit);
-    const hero = root.querySelector(".hero");
-    if (hero) observer.observe(hero);
-    void document.fonts?.ready.then(fit);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [model]);
-}
-
-function useCountUp(
-  ref: React.RefObject<HTMLDivElement | null>,
-  ready: boolean,
-) {
-  const done = useRef(false);
-  useEffect(() => {
-    if (!ready || done.current || !ref.current) return;
-    if (window.matchMedia("(prefers-reduced-motion:reduce)").matches) return;
-    done.current = true;
-    ref.current.querySelectorAll<HTMLElement>(".val").forEach((element) => {
-      const match = element.textContent?.match(/^(\D*)([\d,]+)(\D*)$/);
-      if (!match) return;
-      const to = Number(match[2]!.replace(/,/g, ""));
-      const start = performance.now();
-      const step = (time: number) => {
-        const k = Math.min(1, (time - start) / 1100);
-        const eased = 1 - Math.pow(1 - k, 4);
-        element.textContent =
-          match[1]! +
-          Math.round(to * eased).toLocaleString("en-US") +
-          match[3]!;
-        if (k < 1) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    });
-  }, [ref, ready]);
-}
-
-export function OperationsBoardPage() {
+export function OperationsBoardPage({
+  health: appHealth,
+  onNavigate,
+}: {
+  health: Health | null;
+  onNavigate: (page: Page) => void;
+}) {
+  const navigate = useNavigate();
   const [data, setData] = useState<LegacyPublishBoard | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
   const [slideId, setSlideId] = useState<string | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [salesBusy, setSalesBusy] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const pauseRef = useRef(0);
@@ -1638,19 +1480,6 @@ export function OperationsBoardPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const runSalesSync = async () => {
-    setSalesBusy(true);
-    setError("");
-    try {
-      await api.publishSyncSales();
-      await load();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setSalesBusy(false);
-    }
-  };
-
   const model = useMemo(
     () => (data ? buildBoard(data, slideId, pageId) : null),
     [data, slideId, pageId],
@@ -1664,74 +1493,86 @@ export function OperationsBoardPage() {
 
   useEffect(() => {
     if (!model || model.slides.length < 2) return;
+    if (pauseRef.current < Date.now()) pauseRef.current = Date.now() + 9000;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       if (Date.now() < pauseRef.current) return;
       if (heroRef.current?.matches(":hover")) return;
-      const current = model.slides.findIndex(
-        (episode) => episode.id === model.cur?.id,
-      );
+      const current = model.slides.findIndex((ep) => ep.id === model.cur?.id);
       const next = model.slides[(current + 1) % model.slides.length];
-      if (next) setSlideId(next.id);
+      if (next) {
+        pauseRef.current = Date.now() + 9000;
+        setSlideId(next.id);
+      }
     }, 1500);
     return () => window.clearInterval(timer);
   }, [model]);
 
   useEffect(() => {
     const tabs = tabsRef.current;
-    const active = tabs?.querySelector<HTMLElement>(".ct.on");
-    if (tabs && active)
-      tabs.scrollLeft = Math.max(
-        0,
-        active.offsetLeft - tabs.offsetLeft - 40,
-      );
+    const active = tabs?.querySelector<HTMLElement>(".ops-ct.on");
+    if (tabs && active) {
+      tabs.scrollLeft = Math.max(0, active.offsetLeft - tabs.offsetLeft - 40);
+    }
   }, [model?.cur?.id]);
 
-  useTooltip(rootRef, model);
-  useTilt(rootRef, model);
-  useFitText(rootRef, model);
-  useCountUp(rootRef, Boolean(model));
+  const runFollowers = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.publishCollectFollowers();
+      await load();
+      setNotice("粉丝数据采集完成。");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  if (error)
-    return (
-      <LegacyShadow>
-        <div className="page">
-          <div className="empty" style={{ height: "60vh" }}>
-            出错了：{error}
-          </div>
-        </div>
-      </LegacyShadow>
-    );
+  const openEpisode = (id: string) =>
+    navigate(`/publishing?view=${encodeURIComponent(`#/ep/${id}`)}`);
+  const openCreate = () => navigate("/publishing?new=1");
 
-  if (!model)
+  if (error && !data) {
     return (
-      <LegacyShadow>
-        <div className="page">
-          <div className="empty" style={{ height: "60vh" }}>
-            加载中…
-          </div>
-        </div>
-      </LegacyShadow>
+      <div className="ops-panel ops-empty-hero">
+        <h3>加载运营大屏失败</h3>
+        <p>{error}</p>
+        <Button onClick={() => void load()}>重试</Button>
+      </div>
     );
+  }
+
+  if (!model || !data) {
+    return (
+      <div className="ops-panel ops-empty-hero">
+        <p>正在加载运营大屏…</p>
+      </div>
+    );
+  }
+
+  const completelyEmpty =
+    data.episodes.length === 0 && data.followers.length === 0;
 
   return (
-    <LegacyShadow>
-      <div className="board-host" ref={rootRef}>
-        <div
-          className="bgfx"
-          style={{ position: "absolute", inset: 0 }}
-        >
-          <i />
-          <i />
-          <i />
-        </div>
-        <div
-          className="screen"
-          style={{
-            height: "100%",
-            gridTemplateRows: "minmax(0,1.55fr) minmax(0,1fr) auto",
-          }}
-        >
-          <div className="r1">
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: 10 }}>
+      {error ? <Notice message={error} error onClose={() => setError("")} /> : null}
+      {notice ? <Notice message={notice} onClose={() => setNotice("")} /> : null}
+      {completelyEmpty ? (
+        <OnboardingWizard
+          data={data}
+          appHealth={appHealth}
+          onNavigate={onNavigate}
+          onCreatePublish={openCreate}
+          onReload={load}
+          onNotify={(msg) => setNotice(msg)}
+          onError={(msg) => setError(msg)}
+        />
+      ) : (
+        <div className="ops-board">
+          <div className="ops-board-r1">
             {model.cur ? (
               <Hero
                 model={model}
@@ -1742,37 +1583,45 @@ export function OperationsBoardPage() {
                   setSlideId(id);
                   pauseRef.current = Date.now() + 30000;
                 }}
+                onOpenEpisode={openEpisode}
                 heroRef={heroRef}
                 tabsRef={tabsRef}
               />
             ) : (
-              <div className="panel hero">
-                <div className="empty">还没有登记的期数</div>
+              <div className="ops-panel ops-empty-hero" style={{ minHeight: 0 }}>
+                <div className="ops-empty-icon">
+                  <PaperPlaneTiltIcon size={28} weight="duotone" />
+                </div>
+                <h3>还没有登记的发布期数</h3>
+                <p>从内容库一键转工程、在线填表新建，或扫描本地已有目录。</p>
+                <div className="ops-empty-actions">
+                  <Button variant="primary" size="sm" onClick={openCreate}>
+                    <PlusIcon size={14} weight="bold" /> 新建发布
+                  </Button>
+                  <Button size="sm" onClick={() => onNavigate("publishing")}>
+                    前往发布中心
+                  </Button>
+                </div>
               </div>
             )}
-            <FansPanel model={model} />
-            <Insights model={model} />
+            <FansPanel
+              model={model}
+              demo={appHealth?.demo}
+              busy={busy}
+              onCollectFollowers={() => void runFollowers()}
+            />
+            <InsightsPanel model={model} onNavigate={onNavigate} />
           </div>
           <div
-            className="cards"
-            style={{ "--n": model.PL.length } as CSSProperties}
+            className="ops-cards"
+            style={{ "--n": Math.max(1, model.PL.length) } as CSSProperties}
           >
             {model.PL.map((platform) => (
               <PlatformCard key={platform} model={model} platform={platform} />
             ))}
           </div>
-          {model.data.siteSalesOnly ? (
-            <SalesDashboard
-              model={model}
-              onSync={() => void runSalesSync()}
-              busy={salesBusy}
-            />
-          ) : (
-            <SalesStrip model={model} />
-          )}
         </div>
-        <div id="tip" style={{ position: "fixed" }} />
-      </div>
-    </LegacyShadow>
+      )}
+    </div>
   );
 }

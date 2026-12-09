@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useNavigate } from "react-router";
+import { SparkleIcon, ArrowRightIcon } from "@phosphor-icons/react";
 import type { Persona, PersonaInput } from "@maitian/shared";
 import { api } from "../api";
 import { Button, Field, Input, Modal, Textarea } from "./ui";
@@ -56,6 +58,7 @@ export function PersonaForm({
         }
       : {}),
   }));
+  const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,10 +102,12 @@ export function PersonaForm({
           })),
         ],
       };
-      if (form.targetFollowersMin)
-        input.targetFollowersMin = Number(form.targetFollowersMin);
-      if (form.targetFollowersMax)
-        input.targetFollowersMax = Number(form.targetFollowersMax);
+      input.targetFollowersMin = form.targetFollowersMin.trim()
+        ? Number(form.targetFollowersMin)
+        : null;
+      input.targetFollowersMax = form.targetFollowersMax.trim()
+        ? Number(form.targetFollowersMax)
+        : null;
       const saved = persona
         ? await api.updatePersona(persona.id, input)
         : await api.createPersona(input);
@@ -117,13 +122,39 @@ export function PersonaForm({
   return (
     <Modal
       title={persona ? "编辑画像" : "新建画像"}
-      subtitle="画像决定推荐、复盘、对标和 Agent 的上下文。一个创作者可以有多个画像。"
       onClose={onClose}
     >
       {error ? <div className="error-box">{error}</div> : null}
+      <div className="persona-ai-shortcut">
+        <div className="persona-ai-shortcut-copy">
+          <SparkleIcon size={16} weight="duotone" />
+          <div>
+            <strong>
+              {persona ? "想更省心地调整画像？" : "觉得表单字段太多？"}
+            </strong>
+            <span>
+              {persona
+                ? "让 AI 读完当前配置，通过点选卡片一步步帮你补全与优化。"
+                : "和 AI 聊 3 个选择题，1 分钟自动生成定位、关键词与红线。"}
+            </span>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          onClick={() => {
+            onClose();
+            navigate(
+              persona ? "/agent?mode=edit-persona" : "/agent?mode=create-persona",
+            );
+          }}
+        >
+          AI 对话{persona ? "完善" : "创建"} <ArrowRightIcon size={13} />
+        </Button>
+      </div>
       <div className="grid grid-2">
-        <Field label="画像名称">
+        <Field label="画像名称" required>
           <Input
+            required
             value={form.name}
             onChange={set("name")}
             placeholder="小说写作技巧"

@@ -2,8 +2,7 @@ import {
   SquaresFourIcon,
   ChartLineUpIcon,
   CalendarDotsIcon,
-  CurrencyCnyIcon,
-  ArchiveBoxIcon,
+  PaperPlaneTiltIcon,
   GearSixIcon,
   CompassIcon,
   SparkleIcon,
@@ -21,10 +20,9 @@ export const NAV_GROUPS = [
     label: "发布与运营",
     items: [
       { id: "board", label: "运营大屏", icon: SquaresFourIcon },
-      { id: "traffic", label: "流量与粉丝", icon: ChartLineUpIcon },
+      { id: "publishing", label: "发布中心", icon: PaperPlaneTiltIcon },
       { id: "calendar", label: "发布日历", icon: CalendarDotsIcon },
-      { id: "convert", label: "转化与销售", icon: CurrencyCnyIcon },
-      { id: "publishing", label: "发布档案与复盘", icon: ArchiveBoxIcon },
+      { id: "traffic", label: "流量与粉丝", icon: ChartLineUpIcon },
     ],
   },
   {
@@ -51,21 +49,11 @@ export const NAV_GROUPS = [
 
 export type Page = (typeof NAV_GROUPS)[number]["items"][number]["id"];
 export const NAV_ITEMS = NAV_GROUPS.flatMap((group) => [...group.items]);
+
 export function pageForPath(pathname: string): Page | null {
   const id = pathname.replace(/^\//, "").split("/")[0];
   return (
     NAV_ITEMS.find((item) => item.id === id)?.id ??
     (pathname === "/" ? "board" : null)
   );
-}
-export function isOperationsPage(page: Page): boolean {
-  return [
-    "board",
-    "traffic",
-    "calendar",
-    "convert",
-    "publishing",
-    "system",
-    "widget",
-  ].includes(page);
 }

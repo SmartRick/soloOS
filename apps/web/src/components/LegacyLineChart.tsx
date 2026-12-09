@@ -1,4 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useMemo } from "react";
+import {
+  EChart,
+  ECHART_TOOLTIP_BASE,
+  escapeTooltipHtml,
+  platformColor,
+  type EChartsCoreOption,
+} from "./EChart";
 import { fmt, pad } from "./publish-format";
 import { LEGACY_PLATFORM_NAMES } from "./legacy-names";
 
@@ -8,107 +15,169 @@ export interface LegacyLinePoint {
   pts: Array<[number, number]>;
 }
 
-function niceMax(value: number): number {
-  const power = Math.pow(10, Math.floor(Math.log10(Math.max(value, 1))));
-  const multiple = value / power;
+function formatAxisTime(ts: number): string {
+  const date = new Date(ts);
+  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:00`;
+}
+
+function formatCompactAxis(value: number): string {
+  if (value >= 100000) return `${(value / 10000).toFixed(0)}万`;
+  if (value >= 10000) return `${(value / 10000).toFixed(1).replace(/\.0$/, "")}万`;
+  return fmt(value);
+}
+
+function resolvePlatformKey(item: LegacyLinePoint): string {
+  if (Object.hasOwn(LEGACY_PLATFORM_NAMES, item.platform)) return item.platform;
   return (
-    (multiple <= 1
-      ? 1
-      : multiple <= 1.5
-        ? 1.5
-        : multiple <= 2
-          ? 2
-          : multiple <= 3
-            ? 3
-            : multiple <= 4
-              ? 4
-              : multiple <= 5
-                ? 5
-                : multiple <= 7.5
-                  ? 7.5
-                  : 10) * power
+    Object.keys(LEGACY_PLATFORM_NAMES).find(
+      (key) => LEGACY_PLATFORM_NAMES[key] === item.name,
+    ) ?? "xhs"
   );
 }
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      })[character] ?? character,
+export function LegacyLineChart({
+  series: allSeries,
+}: {
+  series: LegacyLinePoint[];
+}) {
+  const validSeries = useMemo(
+    () => allSeries.filter((item) => item.pts.length >= 2),
+    [allSeries],
   );
-}
 
-function drawLines(element: HTMLElement, allSeries: LegacyLinePoint[]) {
-  const width = element.clientWidth;
-  const height = element.clientHeight;
-  let all = allSeries.flatMap((series) => series.pts);
-  if (width < 60 || height < 60) return;
-  const series = allSeries.filter((item) => item.pts.length >= 2);
-  const span = all.length
-    ? Math.max(...all.map((point) => point[0])) -
-      Math.min(...all.map((point) => point[0]))
-    : 0;
-  if (!series.length || span < 3600e3) {
-    element.innerHTML =
-      '<div class="empty">采样还不够，攒到两次以上（间隔几小时）这里会画出每个平台的走势</div>';
-    return;
+  const hasEnoughSpan = useMemo(() => {
+    const all = allSeries.flatMap((item) => item.pts);
+    if (!validSeries.length || !all.length) return false;
+    const minX = Math.min(...all.map((point) => point[0]));
+    const maxX = Math.max(...all.map((point) => point[0]));
+    return maxX - minX >= 3600e3;
+  }, [allSeries, validSeries]);
+
+  const option = useMemo<EChartsCoreOption>(() => {
+    const showLegend = validSeries.length > 1;
+    return {
+      animationDuration: 380,
+      animationEasing: "cubicOut",
+      grid: {
+        left: 54,
+        right: 18,
+        top: showLegend ? 32 : 16,
+        bottom: 24,
+        containLabel: false,
+      },
+      legend: showLegend
+        ? {
+            top: 0,
+            left: 0,
+            icon: "roundRect",
+            itemWidth: 10,
+            itemHeight: 3,
+            itemGap: 14,
+            textStyle: { color: "#6e6e73", fontSize: 11.5 },
+          }
+        : undefined,
+      tooltip: {
+        ...ECHART_TOOLTIP_BASE,
+        trigger: "axis",
+        axisPointer: {
+          type: "line",
+          lineStyle: { color: "rgba(15, 23, 42, 0.16)", type: "dashed" },
+        },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [];
+          if (!list.length) return "";
+          const first = list[0] as { value?: [number, number] };
+          const ts = first.value?.[0];
+          const head =
+            typeof ts === "number" && Number.isFinite(ts)
+              ? `<div style="font-weight:600;margin-bottom:4px;color:#1d1d1f">${escapeTooltipHtml(formatAxisTime(ts))}</div>`
+              : "";
+          const rows = [...list]
+            .sort((a, b) => {
+              const va = (a as { value?: [number, number] }).value?.[1] ?? 0;
+              const vb = (b as { value?: [number, number] }).value?.[1] ?? 0;
+              return vb - va;
+            })
+            .map((entry) => {
+              const item = entry as {
+                color?: string;
+                seriesName?: string;
+                value?: [number, number];
+              };
+              const val = item.value?.[1];
+              return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;line-height:1.65">
+                <span style="display:inline-flex;align-items:center;gap:6px;color:#52525b">
+                  <i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${escapeTooltipHtml(item.color ?? "#0071e3")}"></i>
+                  ${escapeTooltipHtml(item.seriesName ?? "")}
+                </span>
+                <b style="color:#1d1d1f;font-weight:600">${val == null ? "–" : fmt(val)}</b>
+              </div>`;
+            })
+            .join("");
+          return head + rows;
+        },
+      },
+      xAxis: {
+        type: "time",
+        boundaryGap: false,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: {
+          color: "#86868b",
+          fontSize: 10.5,
+          hideOverlap: true,
+          formatter: (val: number) => formatAxisTime(val),
+        },
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        splitNumber: 3,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: {
+          lineStyle: { color: "rgba(15, 23, 42, 0.065)", type: "dashed" },
+        },
+        axisLabel: {
+          color: "#86868b",
+          fontSize: 10.5,
+          formatter: (val: number) => formatCompactAxis(val),
+        },
+      },
+      series: validSeries.map((item) => {
+        const key = resolvePlatformKey(item);
+        const color = platformColor(key);
+        const sorted = [...item.pts].sort((a, b) => a[0] - b[0]);
+        return {
+          name: item.name,
+          type: "line",
+          smooth: 0.25,
+          showSymbol: sorted.length <= 12,
+          symbol: "circle",
+          symbolSize: 5,
+          lineStyle: { width: 2.2, color },
+          itemStyle: { color, borderColor: "#ffffff", borderWidth: 1.5 },
+          emphasis: { focus: "series" },
+          data: sorted,
+        };
+      }),
+    };
+  }, [validSeries]);
+
+  if (!hasEnoughSpan) {
+    return (
+      <div className="chartbox">
+        <div className="empty">
+          采样还不够，攒到两次以上（间隔几小时）这里会画出每个平台的走势
+        </div>
+      </div>
+    );
   }
-  all = series.flatMap((item) => item.pts);
-  const L = 52;
-  const R = 70;
-  const T = 14;
-  const B = 22;
-  const x0 = Math.min(...all.map((point) => point[0]));
-  const x1 = Math.max(...all.map((point) => point[0]));
-  const top = niceMax(Math.max(...all.map((point) => point[1]), 1));
-  const X = (time: number) =>
-    L + ((time - x0) / (x1 - x0)) * (width - L - R);
-  const Y = (value: number) =>
-    T + (height - T - B) - (value / top) * (height - T - B);
-  let svg = `<svg width="${width}" height="${height}">`;
-  for (const line of [0, top / 2, top]) {
-    svg += `<line x1="${L}" x2="${width - R}" y1="${Y(line)}" y2="${Y(line)}" stroke="rgba(42,54,200,.2)"/><text x="${L - 6}" y="${Y(line) + 4}" text-anchor="end">${line >= 10000 ? line / 10000 + "万" : fmt(line)}</text>`;
-  }
-  series.forEach((item) => {
-    const last = item.pts[item.pts.length - 1]!;
-    const colorPlatform = Object.hasOwn(
-      LEGACY_PLATFORM_NAMES,
-      item.platform,
-    )
-      ? item.platform
-      : Object.keys(LEGACY_PLATFORM_NAMES).find(
-          (key) => LEGACY_PLATFORM_NAMES[key] === item.name,
-        );
-    svg += `<polyline points="${item.pts
-      .map((point) => `${X(point[0]).toFixed(1)},${Y(point[1]).toFixed(1)}`)
-      .join(" ")}" fill="none" stroke="var(--p-${colorPlatform ?? "xhs"})" stroke-opacity="1" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="var(--p-${colorPlatform ?? "xhs"})" stroke="#fff" stroke-width="2" data-tip="${escapeHtml(item.name)}  ${fmt(last[1])}"/><text x="${(X(last[0]) + 8).toFixed(1)}" y="${(Y(last[1]) + 4).toFixed(1)}" style="fill:var(--t2)">${escapeHtml(item.name)}</text>`;
-  });
-  const formatTime = (time: number) => {
-    const date = new Date(time);
-    return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:00`;
-  };
-  svg += `<text x="${L}" y="${height - 5}">${formatTime(x0)}</text><text x="${width - R}" y="${height - 5}" text-anchor="end">${formatTime(x1)}</text>`;
-  element.innerHTML = svg + "</svg>";
-}
 
-export function LegacyLineChart({ series }: { series: LegacyLinePoint[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const draw = () => drawLines(element, series);
-    draw();
-    const observer = new ResizeObserver(draw);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [series]);
-
-  return <div className="chartbox" ref={ref} />;
+  return (
+    <div className="chartbox">
+      <EChart option={option} ariaLabel="各平台走势图" />
+    </div>
+  );
 }

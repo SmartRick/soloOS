@@ -98,6 +98,81 @@
 [data-slot="native-select"] {
   border-radius: 12px;
 }
+
+/* Unified shadcn Table styling (Tailwind Preflight is intentionally omitted) */
+[data-slot="table-container"] {
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  border-radius: 13px;
+  background: var(--card);
+  scrollbar-width: thin;
+}
+[data-slot="table-container"][data-variant="card"] {
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+[data-slot="table"] {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+[data-slot="table-header"] {
+  background: #f7f8fb;
+}
+[data-slot="table-head"] {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--t3);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.075);
+  white-space: nowrap;
+  user-select: none;
+}
+[data-slot="table-cell"] {
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+  color: var(--t1);
+  vertical-align: middle;
+}
+[data-slot="table-container"][data-compact="true"] [data-slot="table-head"] {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+[data-slot="table-container"][data-compact="true"] [data-slot="table-cell"] {
+  padding: 8.5px 10px;
+  font-size: 12.5px;
+}
+[data-slot="table-body"] [data-slot="table-row"]:last-child [data-slot="table-cell"] {
+  border-bottom: 0;
+}
+[data-slot="table-body"] [data-slot="table-row"] {
+  transition: background-color 0.14s ease;
+}
+[data-slot="table-body"] [data-slot="table-row"]:hover {
+  background: rgba(0, 113, 227, 0.032);
+}
+[data-slot="table-head"][data-align="right"],
+[data-slot="table-cell"][data-align="right"],
+[data-slot="table-head"].num,
+[data-slot="table-cell"].num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+[data-slot="table-head"][data-align="center"],
+[data-slot="table-cell"][data-align="center"] {
+  text-align: center;
+}
+[data-slot="table-cell"] a.ops-link {
+  color: var(--accent);
+  font-weight: 550;
+}
+[data-slot="table-cell"] a.ops-link:hover {
+  text-decoration: underline;
+}
 @media (prefers-reduced-motion: reduce) {
   [data-slot="dialog-overlay"],
   [data-slot="dialog-content"],

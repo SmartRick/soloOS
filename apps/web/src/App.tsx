@@ -17,13 +17,14 @@ import { OperationsCalendarPage } from "./pages/OperationsCalendarPage";
 import { OperationsEpisodePage } from "./pages/OperationsEpisodePage";
 import { OperationsBoardPage } from "./pages/OperationsBoardPage";
 import { OperationsTrafficPage } from "./pages/OperationsTrafficPage";
-import { OperationsConvertPage } from "./pages/OperationsConvertPage";
 import { OperationsSystemPage } from "./pages/OperationsSystemPage";
 import { OperationsWidgetPage } from "./pages/OperationsWidgetPage";
-import { isOperationsPage, pageForPath } from "./navigation";
+import { pageForPath } from "./navigation";
 import { Button, Empty } from "./components/ui";
 
-const LazyAgentPage = lazy(() => import("./pages/AgentPage").then((module) => ({ default: module.AgentPage })));
+const LazyAgentPage = lazy(() =>
+  import("./pages/AgentPage").then((module) => ({ default: module.AgentPage })),
+);
 
 function AppInner() {
   const { current, reload, select } = usePersona();
@@ -31,21 +32,13 @@ function AppInner() {
   const navigate = useNavigate();
   const page = pageForPath(location.pathname);
   const setPage = (next: Page) => navigate(`/${next}`);
-  const operationsPage = page ? isOperationsPage(page) : false;
-  const publishingView = new URLSearchParams(location.search).get("view");
+  const searchParams = new URLSearchParams(location.search);
+  const publishingView = searchParams.get("view");
   const episodeViewId = publishingView?.startsWith("#/ep/")
     ? decodeURIComponent(publishingView.slice("#/ep/".length))
     : null;
-  const episodePreviewId = location.pathname.startsWith("/migration/episode/")
-    ? decodeURIComponent(location.pathname.slice("/migration/episode/".length))
-    : null;
-  const nativeBoard = page === "board";
-  const nativeSystem = page === "system";
-  const nativeWidget = page === "widget";
-  const nativeTraffic = page === "traffic";
-  const nativeConvert = page === "convert";
-  const shellPage = episodePreviewId ? "publishing" : page;
-  const nativePublishing = page === "publishing";
+  const openCreateParam = searchParams.get("new") === "1";
+  const initialScheduleParam = searchParams.get("date") ?? "";
   const [health, setHealth] = useState<Health | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formPersona, setFormPersona] = useState<Persona | null>(null);
@@ -68,40 +61,86 @@ function AppInner() {
     setFormOpen(true);
   };
 
+  const isAgent = page === "agent";
+  const isViewportLocked = page === "board" || page === "calendar";
+
   return (
     <>
       <AppShell
-        page={shellPage ?? "board"}
-        fullHeight={shellPage === "agent"}
-        operations={operationsPage || Boolean(episodePreviewId)}
+        page={page ?? "board"}
+        fullHeight={isAgent || isViewportLocked}
+        lockDesktopOnly={isViewportLocked}
+        noPadding={isAgent}
         health={health}
         onNewPersona={openNew}
         onOpenPersona={openEdit}
       >
-        {page === "overview" ? <OverviewPage key={current?.id} health={health} onNavigate={setPage} /> : null}
-        {page === "intel" ? <IntelPage key={current?.id} demo={health?.demo} /> : null}
-        {page === "personas" ? <PersonasPage key={current?.id} onNavigate={setPage} /> : null}
-        {page === "benchmarks" ? <BenchmarksPage key={current?.id} health={health} onNavigate={setPage} /> : null}
-        {page === "library" ? <LibraryPage key={current?.id} onNavigate={setPage} /> : null}
+        {page === "overview" ? (
+          <OverviewPage
+            key={current?.id}
+            health={health}
+            onNavigate={setPage}
+          />
+        ) : null}
+        {page === "intel" ? (
+          <IntelPage key={current?.id} demo={health?.demo} />
+        ) : null}
+        {page === "personas" ? (
+          <PersonasPage key={current?.id} onNavigate={setPage} />
+        ) : null}
+        {page === "benchmarks" ? (
+          <BenchmarksPage
+            key={current?.id}
+            health={health}
+            onNavigate={setPage}
+          />
+        ) : null}
+        {page === "library" ? (
+          <LibraryPage key={current?.id} onNavigate={setPage} />
+        ) : null}
         {page === "archive" ? <ArchivePage /> : null}
         {page === "tasks" ? <TasksPage key={current?.id} /> : null}
-        {nativePublishing && !episodeViewId ? (
-          <OperationsArchivePage />
+        {page === "publishing" && !episodeViewId ? (
+          <OperationsArchivePage
+            health={health}
+            onNavigate={setPage}
+            autoOpenCreate={openCreateParam}
+            initialScheduleDate={initialScheduleParam}
+          />
         ) : null}
-        {nativePublishing && episodeViewId ? (
-          <OperationsEpisodePage id={episodeViewId} />
+        {page === "publishing" && episodeViewId ? (
+          <OperationsEpisodePage id={episodeViewId} demo={health?.demo} />
         ) : null}
-        {page === "calendar" ? <OperationsCalendarPage /> : null}
-        {episodePreviewId ? (
-          <OperationsEpisodePage id={episodePreviewId} />
+        {page === "calendar" ? (
+          <OperationsCalendarPage onNavigate={setPage} />
         ) : null}
-        {nativeBoard ? <OperationsBoardPage /> : null}
-        {nativeTraffic ? <OperationsTrafficPage /> : null}
-        {nativeConvert ? <OperationsConvertPage /> : null}
-        {nativeSystem ? <OperationsSystemPage /> : null}
-        {nativeWidget ? <OperationsWidgetPage /> : null}
-        {page === "agent" ? <Suspense fallback={<Empty>正在加载 Agent…</Empty>}><LazyAgentPage /></Suspense> : null}
-        {!page && !episodePreviewId ? <Empty>没有找到这个页面。<Button onClick={() => setPage("board")}>返回运营大屏</Button></Empty> : null}
+        {page === "board" ? (
+          <OperationsBoardPage health={health} onNavigate={setPage} />
+        ) : null}
+        {page === "traffic" ? (
+          <OperationsTrafficPage demo={health?.demo} onNavigate={setPage} />
+        ) : null}
+        {page === "system" ? (
+          <OperationsSystemPage demo={health?.demo} onNavigate={setPage} />
+        ) : null}
+        {page === "widget" ? (
+          <OperationsWidgetPage onNavigate={setPage} />
+        ) : null}
+        {page === "agent" ? (
+          <Suspense fallback={<Empty>正在加载 Agent…</Empty>}>
+            <LazyAgentPage />
+          </Suspense>
+        ) : null}
+        {!page ? (
+          <Empty>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, alignItems: "center" }}>
+              <span>没有找到这个页面。</span>
+              <Button variant="primary" onClick={() => setPage("board")}>
+                返回运营大屏
+              </Button>
+            </div>
+          </Empty>
+        ) : null}
       </AppShell>
 
       {formOpen ? (
@@ -120,8 +159,10 @@ function AppInner() {
 
 export default function App() {
   return (
-    <HashRouter><PersonaProvider>
-      <AppInner />
-    </PersonaProvider></HashRouter>
+    <HashRouter>
+      <PersonaProvider>
+        <AppInner />
+      </PersonaProvider>
+    </HashRouter>
   );
 }
